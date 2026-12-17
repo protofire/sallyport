@@ -2,7 +2,7 @@
 
 This document describes what is built in this repository for both grant requests. Code wins over this text; claims cite source files, tests or evidence. A designed item that is not implemented is marked NOT BUILT once; [../proposal/COVERAGE.md](../proposal/COVERAGE.md) maps each RFP requirement to its status and milestone.
 
-Prototype limits. Everything runs on a local LEZ v0.4.0-rc1 standalone sequencer in RISC0 dev mode: guests are executed, no private proof is verified. The public LEZ testnet runs v0.3.x, so nothing is deployed there. Ethereum is live Sepolia. Real proving is measured separately ([BENCHMARKS.md](BENCHMARKS.md)). The code is not audited and is not for real funds.
+Prototype limits. Everything runs on a local LEZ v0.4.1 standalone sequencer in RISC0 dev mode: guests are executed, no private proof is verified. The public LEZ testnet runs v0.3.x, so nothing is deployed there. Ethereum is live Sepolia. Real proving is measured separately ([BENCHMARKS.md](BENCHMARKS.md)). The code is not audited and is not for real funds.
 
 | Pin | Value | Source |
 |---|---|---|
@@ -18,7 +18,7 @@ Prototype limits. Everything runs on a local LEZ v0.4.0-rc1 standalone sequencer
 RFP-021 is one immutable LEZ program, the attest program, that follows Ethereum's finalised chain with the Altair sync-committee light client. Other programs use it in their own transaction to check that an account, a storage slot or a receipt log exists under a finalised execution header and satisfies predicates. RFP-022 is a private bridge between Sepolia and LEZ. Its inbound leg is an RFP-021 private claim. Its outbound leg is a private burn on LEZ and a zk-proven release on Ethereum, behind a burn-root acceptance step that is interim and custodial (§3.1).
 
 ```
- Ethereum (Sepolia)                                    LEZ v0.4.0-rc1 (local sequencer, dev mode)
+ Ethereum (Sepolia)                                    LEZ v0.4.1 (local sequencer, dev mode)
  beacon API, EL JSON-RPC                               attest program (RFP-021, immutable)
    |                                                     Instance PDA : config, light-client Store, header accumulator
  relayer / eth_attest_module -- Update (1 tx) ------>    Header PDA   : write-once record per finalised EL block

@@ -4508,6 +4508,7 @@ dependencies = [
  "base64 0.22.1",
  "borsh",
  "common",
+ "hex",
  "lc-core",
  "lee",
  "lee_core",

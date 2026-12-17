@@ -8,7 +8,7 @@ description = "LEZ v0.4 client for the RFP-021 attest program: read an instance,
 default = ["wallet"]
 # Signed submission (UpdateBegin + UpdateVerify) on `lee` (LEZ state machine: public-tx types and key-rotating
 # signing, no prover), plain JSON-RPC send + inclusion poll. No LEZ node/wallet natives.
-submit = ["attest-program/witness", "dep:lee", "dep:base64", "dep:rand", "dep:tracing"]
+submit = ["attest-program/witness", "dep:lee", "dep:hex", "dep:base64", "dep:rand", "dep:tracing"]
 # `LezClient::new`: take the payer key and sequencer URL from the LEZ wallet (relayer). Pulls the LEZ
 # wallet stack (rocksdb, rapidsnark, circuits) — never enabled by eth_attest_module.
 wallet = ["submit", "dep:wallet"]
@@ -22,6 +22,7 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 base64 = { version = "0.22", optional = true }
+hex = { version = "0.4", optional = true }
 rand = { version = "0.8", optional = true }
 tracing = { version = "0.1", optional = true }
 lee = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2", optional = true }

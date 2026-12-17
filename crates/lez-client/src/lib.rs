@@ -196,16 +196,14 @@ mod submit {
         let s = v
             .as_str()
             .ok_or_else(|| anyhow!("getZoneId: not a string"))?;
-        let s = s.trim_start_matches("0x");
-        let mut z = [0u8; 32];
-        if s.len() != 64 {
-            bail!("getZoneId: expected 32-byte hex");
-        }
-        for (i, x) in z.iter_mut().enumerate() {
-            *x = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)
-                .map_err(|_| anyhow!("getZoneId: expected 32-byte hex"))?;
-        }
-        Ok(z)
+        hex32(s).ok_or_else(|| anyhow!("getZoneId: expected 32-byte hex"))
+    }
+
+    /// 32 bytes from hex, optional `0x`, surrounding whitespace ignored.
+    fn hex32(s: &str) -> Option<[u8; 32]> {
+        let mut b = [0u8; 32];
+        hex::decode_to_slice(s.trim().trim_start_matches("0x"), &mut b).ok()?;
+        Some(b)
     }
 
     /// Operator key file: the payer's 32-byte LEZ `PublicAccountSecret` as hex (optional `0x`; the
@@ -228,15 +226,8 @@ mod submit {
         }
         let s = std::fs::read_to_string(path)
             .with_context(|| format!("operator key {}", path.display()))?;
-        let s = s.trim().trim_start_matches("0x");
-        let mut b = [0u8; 32];
-        if s.len() != 64 || !s.is_ascii() {
-            bail!("operator key {}: expected 32-byte hex", path.display());
-        }
-        for (i, x) in b.iter_mut().enumerate() {
-            *x = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)
-                .map_err(|_| anyhow!("operator key {}: expected 32-byte hex", path.display()))?;
-        }
+        let b = hex32(&s)
+            .ok_or_else(|| anyhow!("operator key {}: expected 32-byte hex", path.display()))?;
         Ok(PublicAccountSecret::new(b))
     }
 

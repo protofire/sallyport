@@ -117,7 +117,7 @@ The state file records the jobs this operator submitted (job, tx, time; the last
 
 ## Local live run (RFP-021)
 
-`program-e2e` drives a live flow against a LEZ v0.4.0-rc1 standalone sequencer (`vendor/lez`, `sequencer_service` built with `--features standalone`, started with `RISC0_DEV_MODE=1`, a fresh home and the debug wallet config). Local setup, once per fresh chain (the funding key below is the public key of the LEZ standalone genesis account):
+`program-e2e` drives a live flow against a LEZ v0.4.1 standalone sequencer (`vendor/lez`, `sequencer_service` built with `--features standalone`, started with `RISC0_DEV_MODE=1`, a fresh home and the debug wallet config). Local setup, once per fresh chain (the funding key below is the public key of the LEZ standalone genesis account):
 
 ```
 sequencer_service setup <home> --config lez/sequencer/service/networks/local.json --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 --create-channel
@@ -131,7 +131,7 @@ The adversarial vector tests write `crates/vector-runner/RESULTS.md` and `crates
 
 ## RFP-022 client (`b22`)
 
-Prerequisites: Ubuntu 24.04 packages `build-essential curl pkg-config libssl-dev python3 clang cmake jq libpcsclite-dev rsync docker-buildx` (`rsync` for `b22 e2e --local`, `docker-buildx` for `scripts/image-ids.sh`, `libpcsclite-dev` for the LEZ wallet; the GPU bench also needs `protobuf-compiler` and the CUDA 12.8 toolkit), Rust 1.98.1, the RISC0 toolchain (rzup: rust 1.97.0, cpp 2024.1.5, cargo-risczero and r0vm 3.1.0), Foundry 1.5.1 with `git submodule update --init --recursive contracts/bridge/lib`, the Python packages `eth-abi`, `eth-account`, `eth-utils` and `rlp` for `contracts/bridge/script/deploy_sepolia.py` (`pip install eth-abi eth-account eth-utils rlp`), Docker for the Groth16 wrap (risc0-groth16 3.0.6 runs `risczero/risc0-groth16-prover:v2026-10-20.1`, linux/amd64; no rzup component), and a LEZ checkout at `1806e87` with `sequencer_service` and `wallet` built. Build the client with `cargo build --release -p bridge-cli` (binary `b22`).
+Prerequisites: Ubuntu 24.04 packages `build-essential curl pkg-config libssl-dev python3 clang cmake jq libpcsclite-dev rsync docker-buildx` (`rsync` for `b22 e2e --local`, `docker-buildx` for `scripts/image-ids.sh`, `libpcsclite-dev` for the LEZ wallet; the GPU bench also needs `protobuf-compiler` and the CUDA 12.8 toolkit), Rust 1.98.1, the RISC0 toolchain (rzup: rust 1.97.0, cpp 2024.1.5, cargo-risczero and r0vm 3.1.0), Foundry 1.5.1 with `git submodule update --init --recursive contracts/bridge/lib`, the Python packages `eth-abi`, `eth-account`, `eth-utils` and `rlp` for `contracts/bridge/script/deploy_sepolia.py` (`pip install eth-abi eth-account eth-utils rlp`), Docker for the Groth16 wrap (risc0-groth16 3.0.6 runs `risczero/risc0-groth16-prover:v2026-10-20.1`, linux/amd64; no rzup component), and a LEZ checkout at `v0.4.1` (`3478211`) with `sequencer_service` and `wallet` built. Build the client with `cargo build --release -p bridge-cli` (binary `b22`).
 
 Local run (anvil, devnet beacon and a fresh LEZ sequencer on 127.0.0.1, mock seal; about 20 minutes):
 

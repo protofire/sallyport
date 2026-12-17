@@ -32,7 +32,7 @@ The built design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Status
 
-- Everything runs on a local LEZ v0.4.0-rc1 standalone sequencer against live Sepolia, in RISC0 dev mode (guests executed, no on-chain proofs). The public LEZ testnet runs v0.3.x, so nothing is deployed there. Not audited.
+- Everything runs on a local LEZ v0.4.1 standalone sequencer against live Sepolia, in RISC0 dev mode (guests executed, no on-chain proofs). The public LEZ testnet runs v0.3.x, so nothing is deployed there. Not audited.
 - Requirement status in [proposal/COVERAGE.md](proposal/COVERAGE.md): RFP-021, 64 requirements: 28 Done, 28 Partial, 5 Not yet, 3 Milestone. RFP-022, 56 hard requirements: 13 Done, 33 Partial, 10 Milestone.
 - Every light-client update, committee rotation included, is one LEZ transaction: 6.4-7.0M cycles typical, 8.5-8.9M at the worst case of K=170 non-signers, all under the 10M per-action limit ([docs/BENCHMARKS.md](docs/BENCHMARKS.md) section 1, D-UPD-3 in [docs/DECISIONS.md](docs/DECISIONS.md); earlier sweep in [evidence/onetx.md](evidence/onetx.md)). A live committee rotation (period 1405 to 1406) was one `Update`, 6,411,261 cycles.
 - Final live run (2026-11-10, Docker-built guests): two relayers and the Logos module advance one instance; ERC-20 and native-ETH claims of fresh Sepolia deposits cost 134k (chained ERC-20) / 437k (inline ERC-20) / 170k (ETH) cycles; a private claim is refused when replayed through a clone vault ([evidence/rfp021-final-run.md](evidence/rfp021-final-run.md)). An earlier run held a 19.5 h unattended relayer.
