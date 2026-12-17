@@ -449,12 +449,13 @@ mod submit {
                 }
             }
             if prefers_single_tx(&u) {
-                let update = Msg::Update {
+                // Fresh now_slot per send: a resend with the first tx's slot is outside its window.
+                let update = || Msg::Update {
                     instance_id: id,
                     update: u.clone(),
-                    non_signers: hints,
-                    witness: wit,
-                    now_slot: now,
+                    non_signers: hints.clone(),
+                    witness: wit.clone(),
+                    now_slot: tx_now_slot(st.cfg.genesis_time),
                 };
                 let k = lc_core::SYNC_COMMITTEE_SIZE - u.sync_aggregate.participants();
                 // Inclusion alone is not execution success; a concurrent relayer may have applied
@@ -483,7 +484,7 @@ mod submit {
                 let send_checked = |gas: u64,
                                     actors: Vec<Actor>|
                  -> Result<(String, Option<u64>)> {
-                    let hash = self.submit(gas, inst, actors, &seeds, &update)?;
+                    let hash = self.submit(gas, inst, actors, &seeds, &update())?;
                     match self.included(&hash) {
                         Ok(block) => Ok((hash, Some(block))),
                         Err(e) if confirmed()? => {
@@ -503,8 +504,9 @@ mod submit {
                     if why != "still applicable" || gas >= MAX_GAS_EXEC {
                         bail!("Update {hash} included (block {block}) but expected state unconfirmed; re-check now: {why}");
                     }
-                    // a revert that leaves the update applicable: most likely out of gas at the
-                    // measured limit, so resend once with the whole block
+                    // a revert that leaves the update applicable: out of gas at the measured limit
+                    // or past the now_slot window (both charge the whole limit), so resend once
+                    // with the whole block
                     tracing::warn!(tx = %hash, block, gas, "Update unconfirmed but still applicable; resending once at MAX_GAS_EXEC");
                     gas = MAX_GAS_EXEC;
                     let (h, b) = send_checked(gas, actors)?;
@@ -529,7 +531,7 @@ mod submit {
                 job_id,
                 update: u.clone(),
                 non_signers: hints,
-                now_slot: now,
+                now_slot: tx_now_slot(st.cfg.genesis_time),
             };
             // Split fallback (K > ONE_TX_MAX_NON_SIGNERS, unreachable at the 342 participation floor): not
             // re-measured on the current code, so it keeps the whole block.
@@ -716,6 +718,13 @@ pub fn now_slot(genesis_time: u64) -> u64 {
         / 12
 }
 
+/// `now_slot` a tx declares. Its window is block time within NOW_TOLERANCE_MS (2 min) of the slot
+/// start; leading by 9 slots moves it to [now - 12..24 s, now + 216..228 s], since LEZ testnet
+/// blocks can be 3 min apart (21071 -> 21072 on 2026-12-17). Not more than the tolerance ahead.
+pub fn tx_now_slot(genesis_time: u64) -> u64 {
+    now_slot(genesis_time) + 9
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -723,6 +732,18 @@ fn hex(b: &[u8]) -> String {
 #[cfg(test)]
 mod gas_tests {
     use super::*;
+
+    /// LEZ testnet 2026-12-17: block 21071 at 22:05:35, 21072 at 22:08:35, so an Update sent just
+    /// after a block landed ~3 min later, past its window (Period(1442) txs f9be0053, 2ad57192).
+    #[test]
+    fn tx_now_slot_window_covers_a_three_minute_block_gap() {
+        let g = 1_655_733_600;
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let start = (g + 12 * tx_now_slot(g)) * 1000;
+        let tol = attest_program::NOW_TOLERANCE_MS;
+        assert!(start - tol <= now_ms - 2_000, "a block right after sending is outside the window");
+        assert!(start + tol >= now_ms + 200_000, "a block 200 s later is outside the window");
+    }
 
     /// LEZ v0.4.1 admits a tx into a block only if the block's used exec gas plus its declared
     /// `gas_limit` is <= MAX_GAS_EXEC (10M, `sequencer/core/src/lib.rs:139`). A 10M Update limit
