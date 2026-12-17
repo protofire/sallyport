@@ -143,7 +143,8 @@ mod submit {
     use std::time::Duration;
 
     const POLL: Duration = Duration::from_secs(1);
-    const POLL_MAX: u32 = 300;
+    /// 25 min: the public LEZ testnet has ~60 s blocks with 6-13 min gaps.
+    const POLL_MAX: u32 = 1500;
 
     /// `common::LeeTransaction` without pulling `common` (LEZ node stack): `Public` is variant 0.
     /// Pinned by `public_tx_matches_lee`.
@@ -304,10 +305,24 @@ mod submit {
             &self,
             gas: u64,
             to: Actor,
-            mut actors: Vec<Actor>,
+            actors: Vec<Actor>,
             new_pdas: &[[u8; 32]],
             msg: &Msg,
         ) -> Result<(String, u64)> {
+            let hash = self.submit(gas, to, actors, new_pdas, msg)?;
+            let block = self.included(&hash)?;
+            Ok((hash, block))
+        }
+
+        /// Signs and sends a fee-paying public tx; returns its hash without waiting.
+        fn submit(
+            &self,
+            gas: u64,
+            to: Actor,
+            mut actors: Vec<Actor>,
+            new_pdas: &[[u8; 32]],
+            msg: &Msg,
+        ) -> Result<String> {
             actors.push(to);
             let nonce = account_view(&self.url, Actor::native_balance(self.payer))?
                 .unwrap_or_default()
@@ -332,11 +347,16 @@ mod submit {
                 "sendTransaction",
                 serde_json::json!([STANDARD.encode(tx)]),
             )?;
+            Ok(hash.as_str().unwrap_or_default().to_string())
+        }
+
+        /// Block of `hash` once included; an error after `POLL_MAX` polls (the tx may still land).
+        fn included(&self, hash: &str) -> Result<u64> {
             for _ in 0..POLL_MAX {
                 // `getTransaction` -> null | [tx, block_id]
                 if let Ok(r) = rpc(&self.url, "getTransaction", serde_json::json!([hash])) {
                     if let Some(block) = r.get(1).and_then(Value::as_u64) {
-                        return Ok((hash.as_str().unwrap_or_default().to_string(), block));
+                        return Ok(block);
                     }
                 }
                 std::thread::sleep(POLL);
@@ -433,9 +453,28 @@ mod submit {
                         }
                     })
                 };
+                // A tx not seen included in time may still land, and a resend costs a whole Update:
+                // read the chain instead and never resend on a timeout (the operator's grace
+                // period keeps the job from being resubmitted while it can still land).
+                // Ok((hash, None)): not seen included, but the expected state is on chain.
+                let send_checked = |gas: u64,
+                                    actors: Vec<Actor>|
+                 -> Result<(String, Option<u64>)> {
+                    let hash = self.submit(gas, inst, actors, &seeds, &update)?;
+                    match self.included(&hash) {
+                        Ok(block) => Ok((hash, Some(block))),
+                        Err(e) if confirmed()? => {
+                            tracing::warn!(tx = %hash, error = %e, "Update not seen included, but its expected state is on chain");
+                            Ok((hash, None))
+                        }
+                        Err(e) => Err(e),
+                    }
+                };
                 let mut gas = update_gas_limit(k);
-                let (mut hash, mut block) =
-                    self.send(gas, inst, actors.clone(), &seeds, &update)?;
+                let (mut hash, block) = send_checked(gas, actors.clone())?;
+                let Some(mut block) = block else {
+                    return Ok(hash);
+                };
                 if !confirmed()? {
                     let why = self.recheck(&u);
                     if why != "still applicable" || gas >= MAX_GAS_EXEC {
@@ -445,7 +484,12 @@ mod submit {
                     // measured limit, so resend once with the whole block
                     tracing::warn!(tx = %hash, block, gas, "Update unconfirmed but still applicable; resending once at MAX_GAS_EXEC");
                     gas = MAX_GAS_EXEC;
-                    (hash, block) = self.send(gas, inst, actors, &seeds, &update)?;
+                    let (h, b) = send_checked(gas, actors)?;
+                    hash = h;
+                    let Some(b) = b else {
+                        return Ok(hash);
+                    };
+                    block = b;
                     if !confirmed()? {
                         bail!("Update {hash} included (block {block}, gas {gas}) but expected state unconfirmed; re-check now: {}", self.recheck(&u));
                     }

@@ -69,8 +69,10 @@ struct State {
 }
 
 const KEEP: usize = 256;
-/// A job we submitted is not re-submitted for this long even if the chain has not yet reflected it.
-const PENDING_GRACE_MS: u64 = 300_000;
+/// A job we submitted is not re-submitted for this long even if the chain has not yet reflected it:
+/// longer than the client's 25 min inclusion wait, so a timed-out Update that lands late is seen on
+/// chain (`needed` = false) before any resend (each costs ~55M LEZ on the public testnet).
+const PENDING_GRACE_MS: u64 = 1_800_000;
 
 pub struct Operator<C, S> {
     chain: C,

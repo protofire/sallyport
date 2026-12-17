@@ -189,7 +189,7 @@ borsh layout of `lee::public_transaction::Message` (public context, root call, `
 {payer, gas = `update_gas_limit(K)` (7.4M + 11.5k·K, measured cycles + ~5%; 10M on the K > 170 fallback), tip 0,
 max_fee = `max_fee_for(gas, …)` from the sequencer's `getFeeState` next-block ceilings, doubled}, payer nonce, PDA admission evidence), BIP-340
 signature over `sha256("/LEE/v0.3/Message/Public/"‖borsh)` with k256, `LeeTransaction::Public` (tag 0),
-base64 `sendTransaction`, `getTransaction` polled (1 s, 300 s cap) for the block. Revert check: the
+base64 `sendTransaction`, `getTransaction` polled (1 s, 1500 s cap, for the public testnet's block gaps) for the block; on a timeout the client reads the expected state back and never resends. Revert check: the
 client sends one atomic `Update` (D-UPD-3) and confirms it by reading back the expected HeaderRecord, or the stored
 `next_sync_committee` for a committee-learning update that does not advance finality (a reverted tx changes no state);
 on the `UpdateBegin`/`UpdateVerify` fallback above K=170 the job PDA is non-empty after Begin and empty after Verify. No
