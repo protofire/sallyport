@@ -1614,11 +1614,15 @@ fn kill_pid(home: &Path, name: &str) {
 }
 
 fn alive(home: &Path, name: &str) -> bool {
+    // `kill -0` succeeds on a zombie (an exited child not yet reaped), so read the process state
     std::fs::read_to_string(home.join(format!("{name}.pid"))).is_ok_and(|p| {
-        Command::new("kill")
-            .args(["-0", p.trim()])
-            .status()
-            .is_ok_and(|s| s.success())
+        Command::new("ps")
+            .args(["-o", "stat=", "-p", p.trim()])
+            .output()
+            .is_ok_and(|o| {
+                let st = String::from_utf8_lossy(&o.stdout);
+                o.status.success() && !st.trim().is_empty() && !st.trim_start().starts_with('Z')
+            })
     })
 }
 
@@ -1874,6 +1878,8 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
         // public testnet: ~60 s blocks with 6-13 min gaps; wait up to 25 min for an inclusion
         wc["seq_poll_timeout"] = "10s".into();
         wc["seq_tx_poll_max_blocks"] = 150.into();
+        // blocks with private transactions are large; 100 per request exceeded the RPC's 10 MiB response cap
+        wc["seq_block_poll_max_amount"] = 10.into();
     }
     save_json(&home.join("wallet/wallet_config.json"), &wc)?;
     for _ in 0..60 {
@@ -3508,4 +3514,28 @@ async fn main() -> Result<()> {
         x => bail!("unknown command {x}; see the doc comment of crates/bridge-cli/src/main.rs"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alive_is_false_for_an_unreaped_exited_child() {
+        let home = std::env::temp_dir().join(format!("b22-alive-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(home.join("t.pid"), child.id().to_string()).unwrap();
+        assert!(alive(&home, "t"));
+        let mut zombie = Command::new("true").spawn().unwrap();
+        std::fs::write(home.join("z.pid"), zombie.id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            !alive(&home, "z"),
+            "an exited child that was not waited for is a zombie, not alive"
+        );
+        child.kill().unwrap();
+        let _ = (child.wait(), zombie.wait());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }
