@@ -114,7 +114,7 @@ A chained `Attest` replies `AttestReply { instance_id, statement, ctx }` to the 
 
 The reference consumers are in `crates/consumers/src/lib.rs`, with guests in `crates/program-methods/consumers-guest/src/bin/`. `erc20_receiver` claims ERC-20 transfers to a vault address. `eth_receiver` claims native ETH through the EIP-7708 Transfer log from `0xff…fe`. `erc20_inline_receiver` verifies inline. Integration rules: [CONSUMER-GUIDE.md](CONSUMER-GUIDE.md).
 
-- Program id: consumers hard-code `ATTEST_PROGRAM` (`consumers/src/lib.rs:21-27`) and accept replies only from it.
+- Program id: the reference consumers hard-code `ATTEST_PROGRAM` (`consumers/src/lib.rs:21-27`) and accept replies only from it. The RFP-022 bridge does not: it takes the attest program id from its `BridgeConfig` (§3.2), which `config_id` fixes and the vault pins.
 - Chained claim: `Claim` to the vault PDA chains `Attest` to the anchor's Header PDA. In `on_reply` (`:729-795`) the vault checks the sender is `PDA(attest, header_seed(pinned_instance, anchor))`, that instance, chain and genesis validators root match its config, and that `statement_id` recomputes. It re-evaluates its own predicates on the proven fact. The credit goes to the proven Transfer `from`; the claim has no recipient input, so a third party cannot redirect it.
 - Nullifier: `Nullify` writes `PDA(sha256("rfp021/nullifier/v2" ‖ vault_id ‖ statement_id))`; a replay is 1250. The vault id is in the seed because `InitVault` is permissionless, and a statement-only nullifier would let a clone vault claim first (test `clone_vault_cannot_steal_deposit`).
 - Inline: `verify_at` locally, with `CheckHeader` chained first to bind the anchor (`claim_inline`, `:593-636`).
@@ -152,7 +152,7 @@ Formats: `crates/bridge-core/src/lib.rs`, pinned for Solidity by `fixtures/b22/v
 
 | Item | Definition |
 |---|---|
-| `BridgeConfig` | `{ instance_id, evm_chain_id, genesis_validators_root, vault, deposit_topic0, zone_id, bridge_program_id, admin, freezer, salt }` |
+| `BridgeConfig` | `{ instance_id, evm_chain_id, genesis_validators_root, vault, deposit_topic0, zone_id, bridge_program_id, attest_program_id, admin, freezer, salt }`; both program ids are deployment parameters (`b22 setup` deploys each program at a fresh operator account) |
 | `cfg` = `CONFIG_ID` | `sha256("b022/cfg" ‖ borsh(BridgeConfig))`; `zone_id` is the placeholder `sha256("b022/zone/local-standalone")` |
 | Config PDA | `PDA(bridge, sha256("b022/config" ‖ cfg))`: `{ config, paused_mint, paused_burn }` |
 | Token PDA | `PDA(bridge, sha256("b022/token" ‖ cfg ‖ tok))`: `{ cfg, entry, supply, fees, trees: [(d, Frontier)] }`; `entry = { tok, decimals, denoms: [{ d, fee_mint, fee_burn }], supply_cap, mint_open, paused_mint, paused_burn }` |
@@ -303,7 +303,7 @@ Per-signal tables: [PRIVACY.md](PRIVACY.md). In summary:
 2. Custodial outbound (§3.1). Losing either signer key locks the remaining escrow.
 3. Inbound liveness. With no header backfill and no vault refund, a deposit with no recorded header within 448 EL blocks (about 90 minutes) after it is unclaimable. The client gate narrows this; a historical-root or refund path is NOT BUILT.
 4. Weak subjectivity. If no update lands within the period (Sepolia 279 epochs, about 29.8 h), the instance stops and a new `Init` is needed ([OPERATOR-GUIDE.md](OPERATOR-GUIDE.md), [CONSUMER-GUIDE.md](CONSUMER-GUIDE.md)).
-5. `ATTEST_PROGRAM` comes from a public dev deploy key; on a shared network anyone can deploy there first.
+5. The reference consumers' `ATTEST_PROGRAM` comes from a public dev deploy key; on a shared network anyone can deploy there first. The bridge does not use it: `b22 setup` deploys attest and bridge at fresh operator accounts and names both in `BridgeConfig`. A user checks the programs at those ids (immutable deploys) before trusting a config.
 6. Private-only is not enforced by the program. `Claim`, `Transfer` and `Burn` need only an authorized top-level call, and a signed public account also satisfies that, publicly.
 7. The LEZ admin has no timelock. It can raise the supply cap, the only LEZ-side bound on a forged mint, in one transaction, and it can drop a denomination that still has supply (its burns then fail 1302). The LEZ program does not check that the admin and the freezer differ; only the Ethereum constructor and the deploy scripts do.
 8. `seen[C]` is global: a front-runner can land the same `C` first, and the user's deposit reverts with no funds moved.

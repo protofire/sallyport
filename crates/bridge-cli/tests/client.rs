@@ -256,6 +256,7 @@ fn cfg_comes_from_the_vault_config_id_only() {
         deposit_topic0: hx(&v["inputs"]["bridge_config"]["deposit_topic0"]),
         zone_id: hx(&v["inputs"]["bridge_config"]["zone_id"]),
         bridge_program_id: hx(&v["inputs"]["bridge_config"]["bridge_program_id"]),
+        attest_program_id: hx(&v["inputs"]["bridge_config"]["attest_program_id"]),
         admin: lee_core::account::AccountId::new(hx(&v["inputs"]["bridge_config"]["admin"])),
         freezer: lee_core::account::AccountId::new(hx(&v["inputs"]["bridge_config"]["freezer"])),
         salt: hx(&v["inputs"]["bridge_config"]["salt"]),

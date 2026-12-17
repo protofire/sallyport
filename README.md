@@ -93,7 +93,7 @@ Every guest is built with risc0's reproducible Docker builder (`risczero/risc0-g
 scripts/image-ids.sh        # = RISC0_USE_DOCKER=1 cargo run -q --release --locked -p program-methods --example image_ids
 ```
 
-Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs depend on the host and checkout path (that is what the tests use). The final runs in `evidence/` use the Docker-built ELFs. The IDs below are for risc0 3.1.0 and LEZ `v0.4.1`, built on an aarch64 Mac on 2026-12-17 (burn_member and the selftests are unchanged by the LEZ move). The Mac/x86_64 Linux byte-identity check was done for the earlier risc0 3.0.5 IDs and has not been repeated for these. The runs in `evidence/` used earlier IDs: those dated 2026-11-25 until the v0.4.1 move the LEZ `6aaabe5` ones (attest `d5bc65bc…`, bridge `fda709a3…`, burn_member `905d2b8c…`), those dated before 2026-11-25 attest `dbdf349c…`, bridge `030e554b…`, burn_member `b75588bc…`.
+Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs depend on the host and checkout path (that is what the tests use). The final runs in `evidence/` use the Docker-built ELFs. The IDs below are for risc0 3.1.0 and LEZ `v0.4.1`, built on an aarch64 Mac on 2026-12-17 (burn_member and the selftests are unchanged by the LEZ move; bridge changed again when its attest program id moved into `BridgeConfig`, it was `4ebafbe6…` before). The Mac/x86_64 Linux byte-identity check was done for the earlier risc0 3.0.5 IDs and has not been repeated for these. The runs in `evidence/` used earlier IDs: those dated 2026-11-25 until the v0.4.1 move the LEZ `6aaabe5` ones (attest `d5bc65bc…`, bridge `fda709a3…`, burn_member `905d2b8c…`), those dated before 2026-11-25 attest `dbdf349c…`, bridge `030e554b…`, burn_member `b75588bc…`.
 
 | guest | ImageID |
 |---|---|
@@ -101,7 +101,7 @@ Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs de
 | erc20_receiver | `eda7588a787613a4665aa5e9d84467aa87d5eed8fd080facba67c4b46516071e` |
 | eth_receiver | `a039bb55f1240b7c062673b76b0ccb3421198d416c24492d6c9733f1f33c6918` |
 | erc20_inline_receiver | `3c9116732c98b17e227ccb29deaca07268695018418449fdcf07dea5f3402693` |
-| bridge (RFP-022 LEZ program) | `4ebafbe65d02010adf0ae9ffe3ec13e8c55b2d28cc10897a8b36fb49ba86b03f` |
+| bridge (RFP-022 LEZ program) | `862da911aaae1945f8039c62e736363aed9dff7ac52acc7b97b8b21de6535523` |
 | burn_member (RFP-022 release proof, vault `MEMBERSHIP_IMAGE_ID`) | `905d2b8ca788d62120ce230e219446f772188d7f3e1023f649a391236a1aa449` |
 | spec_selftest (test only) | `36ea178cd30bbc3b2889ec66261e146b7f1656b9eeed1efd01fd547a96e2c952` |
 | sha_selftest (test only) | `071bba8db84ed2a9a19744df07e525b10e0f18be676a059d359427f9d4af7b6f` |
@@ -112,6 +112,7 @@ No key is stored in the repository or read from an OS secret store. Commands tha
 
 - `SEPOLIA_KEY`: Sepolia deployer (`contracts/sepolia.py`, `contracts/bridge/script/deploy_sepolia.py`, `forge script`), with `SEPOLIA_RPC`. `b22 setup --sepolia` predicts the contract addresses from the deployer's nonce; it takes the deployer address from `SEPOLIA_DEPLOYER` (an address, no key needed) or, if that is unset, from the address of `SEPOLIA_KEY`.
 - `B22_USER_KEY`, `B22_FREEZER_KEY`, `B22_RELAYER_KEY`: Sepolia user, freezer and relayer accounts of `b22`.
+- `B22_LEZ_PAYER_KEY`, `B22_LEZ_RELAYER_KEY`: LEZ payer (admin) and relayer payer when `b22 setup --sepolia` runs against a remote LEZ (`B22_LEZ_RPC`, e.g. the public testnet). The LEZ programs are deployed at fresh operator accounts, never at an address a public key fixes.
 - `B22_ROOT_SIGNER_1_KEY`: root signer 1 of the interim 2-of-2 root verifier; signer 2 lives on a second machine (`b22 gen-signer`, `b22 sign-root --key-file`).
 - `b22 sign-root --key-env <VAR>` and `b22 addr <VAR>` take the name of the environment variable to read.
 

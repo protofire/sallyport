@@ -10,7 +10,8 @@
 //!
 //! ```text
 //! b22 e2e --local                      anvil + local vault + fresh LEZ sequencer, mock seal (RISC0_DEV_MODE)
-//! b22 e2e --sepolia --groth16-host prover-host  one run, no resume (needs `b22 setup --sepolia` + the deploy)
+//! b22 e2e --sepolia --groth16-host prover-host  one run, no resume (needs `b22 setup --sepolia` + the deploy;
+//!                                       LEZ is the network named by B22_LEZ_RPC at setup, else a fresh sequencer)
 //! b22 derive <holder> <tok> <d> <i>     C_i, recipient_i
 //! b22 deposit|claim|burn <holder> <tok> <d>
 //! b22 transfer <from> <to> <tok> <amount> ; b22 receive <holder>
@@ -19,11 +20,12 @@
 //! b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 //! b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 //! b22 freezer cancel <tok> ; b22 freezer watch [--loop]   (queued vault token changes, freezer key)
-//! b22 addr <ENV_VAR> ; b22 setup --local | --sepolia --signer-2 <addr>
+//! b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
 //! (prove-release, release and the per-tx leak scans run inside `e2e`; see `Ctx::prove_release`)
 //! ```
 //! Keys are never printed: Sepolia user/freezer/relayer keys from the environment (`B22_USER_KEY`,
-//! `B22_FREEZER_KEY`, `B22_RELAYER_KEY`); root signer 1 from `B22_ROOT_SIGNER_1_KEY`, root
+//! `B22_FREEZER_KEY`, `B22_RELAYER_KEY`); on a remote LEZ the LEZ payer and relayer payer from
+//! `B22_LEZ_PAYER_KEY`, `B22_LEZ_RELAYER_KEY`; LEZ program deploy accounts are fresh per setup; root signer 1 from `B22_ROOT_SIGNER_1_KEY`, root
 //! signer 2 only on signer host 2 (`gen-signer` there, `sign-root --key-file` there over ssh; this
 //! machine never reads it). `--local` uses anvil's well-known dev keys and two LOCAL DEV root
 //! signer keys (public constants, both on one machine: not the Sepolia trust setup).
@@ -61,9 +63,9 @@ const LOCAL_ROOT_SIGNERS: [&str; 2] = [
 const PC_SIGNER_KEY: &str = "~/.b22/root-signer-2.key";
 /// Environment variable holding the hex key of root signer 1.
 const SIGNER_1_ENV: &str = "B22_ROOT_SIGNER_1_KEY";
-/// Dev genesis key A of the local sequencer (funded at genesis): LEZ payer, bridge admin.
+/// Dev genesis key A of the local sequencer (funded at genesis): LEZ payer, bridge admin. On a
+/// remote LEZ (`B22_LEZ_RPC`) the payer key comes from `B22_LEZ_PAYER_KEY` instead.
 const LEZ_PAYER_KEY: &str = "10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d";
-const ATTEST_DEPLOY_KEY: &str = "2121212121212121212121212121212121212121212121212121212121212121";
 /// anvil's well-known dev accounts 0..2 (public test keys): deployer/depositor, freezer, relayer.
 const ANVIL_KEYS: [&str; 3] = [
     "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -74,10 +76,18 @@ const ANVIL_PORT: u16 = 8547;
 const LEZ_PORT: u16 = 3052;
 /// Fresh sequencer of the Sepolia run (the RFP-021 live one on :3040 is never touched).
 const LEZ_PORT_SEPOLIA: u16 = 3053;
-/// Sepolia deployer (contracts/bridge/script/Deploy.s.sol); no tx from it before the vault exists.
-/// Dev genesis key B: the RFP-021 relayer's LEZ payer (one payer per process).
+/// Dev genesis key B: the RFP-021 relayer's LEZ payer (one payer per process); on a remote LEZ
+/// `B22_LEZ_RELAYER_KEY` instead.
 const LEZ_RELAYER_KEY: &str = "717940b1cc55e5d6b2066dbf1d9a3f26f212f4db08d02388177fcfedd8a9be1b";
 const DEVNET_KEY: [u8; 32] = [0xDE; 32];
+/// Remote LEZ funding defaults (`Funding`, native LEZ units), sized from the 2026-12-17 local
+/// e2e (base fee 8): holder A spent 45.0M private (5 txs), B 15.2M, the shield ~5.2M, the
+/// freezer 1.1M, an Update ~50.5M (53-56M on the testnet). Each adds the wallet's fee reserve
+/// (a 2M-gas public tx reserves 134.4M) and room for real-proof storage.
+const REMOTE_FUND_HOLDER: u128 = 300_000_000;
+const REMOTE_SHIELD_FEE: u128 = 100_000_000;
+const REMOTE_FUND_FREEZER: u128 = 200_000_000;
+const REMOTE_FUND_RELAYER: u128 = 500_000_000;
 const D_USDT: u128 = 100_000_000;
 const D_ETH: u128 = 10_000_000_000_000_000;
 const ETH: Tok = [0; 20];
@@ -231,6 +241,8 @@ struct Ctx {
     usdt: Tok,
     log: Log,
     local: bool,
+    /// RPC of the LEZ this run home uses (operator wallet config).
+    lez_url: String,
 }
 
 fn save_json<T: Serialize>(p: &Path, v: &T) -> Result<()> {
@@ -298,15 +310,12 @@ impl Ctx {
             .await?,
             &bc,
         )?;
-        let mut lez = Lez::open(st.payer.parse().map_err(|e| anyhow!("{e:?}"))?)?;
-        // the deployed program is the one the config names; a machine whose own build differs (image
-        // ids are build-path dependent) can still read and sign, but must not prove
-        if lez.bridge.value() != &bc.bridge_program_id {
-            eprintln!(
-                "note: local BRIDGE_ID build differs from the deployed bridge; read/sign only"
-            );
-            lez.bridge = AccountId::new(bc.bridge_program_id);
-        }
+        // program ids are deployment parameters: the config (pinned by the vault) names both
+        let lez = Lez::open(
+            st.payer.parse().map_err(|e| anyhow!("{e:?}"))?,
+            AccountId::new(bc.attest_program_id),
+            AccountId::new(bc.bridge_program_id),
+        )?;
         Ok(Self {
             home: home.into(),
             usdt: hx(&st.usdt)?,
@@ -322,7 +331,41 @@ impl Ctx {
                 txs: vec![],
             },
             local,
+            lez_url: lez_url(home)?,
         })
+    }
+
+    /// A LEZ this run did not spawn (the public testnet): real proofs, no dev mode.
+    fn lez_remote(&self) -> bool {
+        !self.lez_url.starts_with("http://127.0.0.1")
+    }
+
+    fn lez_step(&self) -> &'static str {
+        if self.lez_remote() {
+            "LEZ prove + tx + inclusion"
+        } else {
+            "LEZ dev-mode tx + inclusion"
+        }
+    }
+
+    /// EL block number of the attest instance's latest finalized header.
+    async fn attest_block(&self) -> Result<u64> {
+        let fin = self
+            .instance()
+            .await?
+            .store
+            .finalized_header
+            .execution_block_hash;
+        let fb = self
+            .eth
+            .call("eth_getBlockByHash", serde_json::json!([h(&fin), false]))
+            .await?;
+        ensure!(
+            !fb.is_null(),
+            "the attest instance's finalized block {} is unknown to the Ethereum RPC",
+            h(&fin)
+        );
+        qty(&fb["number"])
     }
 
     fn save(&self) -> Result<()> {
@@ -347,9 +390,7 @@ impl Ctx {
             dir.join("storage.json").exists(),
             "no LEZ wallet for {holder} (recover it with `b22 recover {holder} --mnemonic-file …`)"
         );
-        let mut l = Lez::open_at(&dir, self.lez.payer)?;
-        l.bridge = self.lez.bridge;
-        Ok(l)
+        Lez::open_at(&dir, self.lez.payer, self.lez.attest, self.lez.bridge)
     }
 
     /// b22 keys of `holder`, from its LEZ wallet (mnemonic-derived, no other secret).
@@ -435,22 +476,7 @@ impl Ctx {
         let keys = self.keys(holder)?;
         let mut notes = self.notes(holder)?;
         // liveness gate: never deposit while the attest instance is stale (022-compliance)
-        let fin = self
-            .instance()
-            .await?
-            .store
-            .finalized_header
-            .execution_block_hash;
-        let fb = self
-            .eth
-            .call("eth_getBlockByHash", serde_json::json!([h(&fin), false]))
-            .await?;
-        ensure!(
-            !fb.is_null(),
-            "the attest instance's finalized block {} is unknown to the Ethereum RPC",
-            h(&fin)
-        );
-        check_attest_live(qty(&fb["number"])?, self.eth.block_number().await?)?;
+        check_attest_live(self.attest_block().await?, self.eth.block_number().await?)?;
         let i = notes
             .deposits
             .iter()
@@ -717,11 +743,7 @@ impl Ctx {
             .private(mentions, borsh::to_vec(&msg)?, vec![])
             .await?;
         self.log.lat(
-            &format!(
-                "claim {} i={} (LEZ dev-mode tx + inclusion)",
-                tname(&tok),
-                dep.i
-            ),
+            &format!("claim {} i={} ({})", tname(&tok), dep.i, self.lez_step()),
             t,
         );
         self.log.tx(
@@ -778,7 +800,7 @@ impl Ctx {
             )
             .await?;
         self.log.lat(
-            &format!("transfer {from}→{to} send (LEZ dev-mode tx + inclusion)"),
+            &format!("transfer {from}→{to} send ({})", self.lez_step()),
             t,
         );
         self.log.tx(
@@ -831,10 +853,8 @@ impl Ctx {
             }
             let t = Instant::now();
             let r = hl.receive(who, p).await?;
-            self.log.lat(
-                &format!("receive {holder} (LEZ dev-mode tx + inclusion)"),
-                t,
-            );
+            self.log
+                .lat(&format!("receive {holder} ({})", self.lez_step()), t);
             self.log.tx(
                 &format!("receive {holder} {credit:?}"),
                 "lez",
@@ -886,10 +906,7 @@ impl Ctx {
             .private(mentions, borsh::to_vec(&call.msg)?, vec![])
             .await?;
         self.log.lat(
-            &format!(
-                "burn {holder} {} (LEZ dev-mode tx + inclusion)",
-                tname(&tok)
-            ),
+            &format!("burn {holder} {} ({})", tname(&tok), self.lez_step()),
             t,
         );
         self.log.tx(
@@ -1567,7 +1584,11 @@ fn remote_groth16(
 // ------------------------------------------------------------------ local setup
 
 fn spawn(home: &Path, name: &str, cmd: &mut Command) -> Result<()> {
-    let log = std::fs::File::create(home.join(format!("{name}.log")))?;
+    // append: the relayer is started more than once per run
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join(format!("{name}.log")))?;
     let child = cmd
         .stdout(log.try_clone()?)
         .stderr(log)
@@ -1581,6 +1602,54 @@ fn kill_pid(home: &Path, name: &str) {
     if let Ok(p) = std::fs::read_to_string(home.join(format!("{name}.pid"))) {
         let _ = Command::new("kill").arg(p.trim()).status();
     }
+}
+
+fn alive(home: &Path, name: &str) -> bool {
+    std::fs::read_to_string(home.join(format!("{name}.pid"))).is_ok_and(|p| {
+        Command::new("kill")
+            .args(["-0", p.trim()])
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// The RFP-021 relayer configured by `b22 setup --sepolia` (`relayer.toml`, `relayer-wallet/`).
+fn start_relayer(home: &Path) -> Result<()> {
+    let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/rfp021");
+    spawn(
+        home,
+        "relayer",
+        Command::new(&bin)
+            .args([
+                "run-relayer",
+                "--config",
+                home.join("relayer.toml").to_str().unwrap(),
+            ])
+            .env("LEE_WALLET_HOME_DIR", home.join("relayer-wallet"))
+            .env("LEE_WALLET_PASSWORD", "")
+            .env("SUPPRESS_VERBOSE_PRINTS", "1"),
+    )
+}
+
+/// The relayer's LEZ payer (from `relayer.toml`).
+fn relayer_payer(home: &Path) -> Result<AccountId> {
+    let t = std::fs::read_to_string(home.join("relayer.toml"))?;
+    let p = t
+        .lines()
+        .find_map(|l| l.strip_prefix("payer = "))
+        .ok_or_else(|| anyhow!("relayer.toml has no payer"))?;
+    p.trim_matches('"').parse().map_err(|e| anyhow!("{e:?}"))
+}
+
+/// `(included, failed)` submissions in the relayer's state file (a failed submit may still have paid).
+fn relayer_submissions(home: &Path) -> Result<(usize, usize)> {
+    let v: serde_json::Value = match std::fs::read_to_string(home.join("relayer-state.json")) {
+        Ok(s) => serde_json::from_str(&s)?,
+        Err(_) => return Ok((0, 0)),
+    };
+    let subs = v["submitted"].as_array().cloned().unwrap_or_default();
+    let failed = subs.iter().filter(|s| s[1] == "failed").count();
+    Ok((subs.len() - failed, failed))
 }
 
 fn forge(dir: &Path, args: &[&str], env: &[(&str, String)]) -> Result<String> {
@@ -1626,6 +1695,17 @@ struct LezSetup {
     lez_from: u64,
     devnet_genesis_time: u64,
     instance_id: String,
+    /// Deployed program ids (fresh operator accounts; `BridgeConfig` names them).
+    attest: String,
+    bridge: String,
+}
+
+impl LezSetup {
+    /// The operator wallet (`LEE_WALLET_HOME_DIR`) with this setup's payer and programs.
+    fn open(&self) -> Result<Lez> {
+        let p = |s: &str| s.parse::<AccountId>().map_err(|e| anyhow!("{e:?}"));
+        Lez::open(p(&self.payer)?, p(&self.attest)?, p(&self.bridge)?)
+    }
 }
 
 /// Writes `text` to a new 0600 file (refuses to overwrite).
@@ -1642,11 +1722,46 @@ fn write_secret(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Native LEZ the payer hands out in setup. `B22_LEZ_FUND_HOLDER`, `B22_LEZ_FUND_FREEZER` and
+/// `B22_LEZ_FUND_RELAYER` override the per-holder private funds, the freezer and the relayer payer.
+struct Funding {
+    /// Shielded to each holder's private account (pays the holder's private tx fees).
+    holder: u128,
+    /// Left on each holder's public root account for the shielding tx's own fee.
+    shield_fee: u128,
+    freezer: u128,
+    /// Relayer payer top-up (remote LEZ only; the local sequencer funds it at genesis).
+    relayer: u128,
+}
+
+impl Funding {
+    fn from_env(remote: bool) -> Result<Self> {
+        let v = |name: &str, local: u128, remote_default: u128| -> Result<u128> {
+            match std::env::var(name) {
+                Ok(s) => s.trim().parse().with_context(|| format!("{name}")),
+                Err(_) => Ok(if remote { remote_default } else { local }),
+            }
+        };
+        // remote defaults: measured spend of one local e2e run (docs/OPERATOR-GUIDE.md "Remote LEZ")
+        // plus the fee reserve a tx must hold, with margin for real-proof bytes
+        Ok(Self {
+            holder: v("B22_LEZ_FUND_HOLDER", 100_000_000_000, REMOTE_FUND_HOLDER)?,
+            shield_fee: if remote {
+                REMOTE_SHIELD_FEE
+            } else {
+                100_000_000
+            },
+            freezer: v("B22_LEZ_FUND_FREEZER", 10_000_000_000, REMOTE_FUND_FREEZER)?,
+            relayer: v("B22_LEZ_FUND_RELAYER", 0, REMOTE_FUND_RELAYER)?,
+        })
+    }
+}
+
 /// A user's own LEZ wallet with a fresh mnemonic (unencrypted test storage). Its root private
 /// account is the bridge holder (b22 keys from that account's secret spending key); its root
 /// public account is funded by the payer and shields fee funds to the holder. The mnemonic goes
 /// to `mnemonics/<name>.txt`, the test's stand-in for the phrase the user writes down.
-async fn new_holder_wallet(home: &Path, name: &str, payer: &str) -> Result<AccountId> {
+async fn new_holder_wallet(home: &Path, name: &str, payer: &str, f: &Funding) -> Result<AccountId> {
     let dir = home.join("wallets").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
@@ -1679,7 +1794,7 @@ async fn new_holder_wallet(home: &Path, name: &str, payer: &str) -> Result<Accou
             "--to-initial-key",
             &hd.initial_key.to_string(),
             "--amount",
-            "100100000000",
+            &(f.holder + f.shield_fee).to_string(),
         ],
     )?;
     wallet_cli_at(
@@ -1692,7 +1807,7 @@ async fn new_holder_wallet(home: &Path, name: &str, payer: &str) -> Result<Accou
             "--to",
             &format!("Private/{}", hd.account),
             "--amount",
-            "100000000000",
+            &f.holder.to_string(),
         ],
     )?;
     Ok(hd.account)
@@ -1706,17 +1821,184 @@ enum InitWith<'a> {
     Sepolia(PathBuf),
 }
 
-async fn setup_lez(home: &Path, port: u16, init_with: InitWith<'_>) -> Result<LezSetup> {
-    // local runs listen on loopback only; the Sepolia run also serves signer 2 on signer host 2 over the
-    // LAN (anyone who can reach it can submit txs: docs/ARCHITECTURE.md §3.1), so it binds all interfaces
-    let bind = match &init_with {
-        InitWith::Devnet(_) => "127.0.0.1",
-        InitWith::Sepolia(_) => "0.0.0.0",
-    };
+/// Where the LEZ side runs: a fresh sequencer spawned on this port, or an existing chain (the
+/// public testnet) at this RPC URL.
+enum LezAt {
+    Spawn(u16),
+    Remote(String),
+}
+
+/// `sequencer_addr` of the operator wallet: the LEZ network of this run home.
+fn lez_url(home: &Path) -> Result<String> {
+    let wc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        home.join("wallet/wallet_config.json"),
+    )?)?;
+    Ok(wc["sequencer"]["sequencer_addr"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string())
+}
+
+async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<LezSetup> {
     kill_pid(home, "sequencer");
     for d in ["seqhome", "wallet", "wallets", "mnemonics"] {
         let _ = std::fs::remove_dir_all(home.join(d));
     }
+    let remote = matches!(at, LezAt::Remote(_));
+    let url = match at {
+        LezAt::Remote(u) => u,
+        LezAt::Spawn(port) => {
+            spawn_sequencer(home, port, &init_with)?;
+            format!("http://127.0.0.1:{port}")
+        }
+    };
+    let mut wc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!(
+        "{}/lez/wallet/configs/debug/wallet_config.json",
+        vendor()
+    ))?)?;
+    wc["sequencer"]["sequencer_addr"] = url.clone().into();
+    if remote {
+        // public testnet: ~60 s blocks with 6-13 min gaps; wait up to 25 min for an inclusion
+        wc["seq_poll_timeout"] = "10s".into();
+        wc["seq_tx_poll_max_blocks"] = 150.into();
+    }
+    save_json(&home.join("wallet/wallet_config.json"), &wc)?;
+    for _ in 0..60 {
+        if wallet_cli(home, &["check-health"]).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let payer_key = if remote {
+        env_key("B22_LEZ_PAYER_KEY")?
+    } else {
+        hx(LEZ_PAYER_KEY)?
+    };
+    let payer = bridge_cli::lez::import_public(&home.join("wallet"), payer_key)?.to_string();
+    // deploy identities: fresh operator accounts (their keys stay in the operator wallet; the
+    // address of an immutable deploy is chosen by whoever holds its key, so no public key here)
+    let new_public = || -> Result<String> {
+        parse_account(&wallet_cli(home, &["account", "new", "public"])?, "Public/")
+    };
+    let (attest, bridge) = (new_public()?, new_public()?);
+    let freezer = new_public()?;
+    let f = Funding::from_env(remote)?;
+    let transfers = 2 * (f.holder + f.shield_fee) + f.freezer + f.relayer;
+    set_wallet_env(home);
+    let open = || -> Result<Lez> {
+        Lez::open(
+            payer.parse().map_err(|e| anyhow!("{e:?}"))?,
+            attest.parse().map_err(|e| anyhow!("{e:?}"))?,
+            bridge.parse().map_err(|e| anyhow!("{e:?}"))?,
+        )
+    };
+    // a short-lived handle: the wallet CLI below writes the same storage
+    let bal = {
+        let l = open()?;
+        l.balance(l.payer).await?
+    };
+    println!("  LEZ payer {payer}: balance {bal}; setup transfers {transfers} (holders 2 x {} + {}, freezer {}, relayer {})", f.holder, f.shield_fee, f.freezer, f.relayer);
+    ensure!(
+        bal > transfers,
+        "LEZ payer {payer} holds {bal}, less than the {transfers} setup hands out (plus deploy and Init fees)"
+    );
+    wallet_cli(
+        home,
+        &[
+            "auth-transfer",
+            "send",
+            "--from",
+            &format!("Public/{payer}"),
+            "--to",
+            &format!("Public/{freezer}"),
+            "--amount",
+            &f.freezer.to_string(),
+        ],
+    )?;
+    let mut holders = BTreeMap::new();
+    for name in ["A", "B"] {
+        holders.insert(
+            name.to_string(),
+            new_holder_wallet(home, name, &payer, &f).await?.to_string(),
+        );
+    }
+    println!(
+        "  LEZ {} ; payer {payer}, freezer {freezer}; holders (one LEZ wallet each, root private account) A {} B {}",
+        if remote { format!("{url} (remote)") } else { format!("{url} (fresh sequencer, RISC0_DEV_MODE=1)") },
+        holders["A"],
+        holders["B"]
+    );
+
+    let mut lez = open()?;
+    let lez_from = lez.head().await?;
+    let before = lez.balance(lez.payer).await?;
+    let (attest_id, bridge_id) = (lez.attest, lez.bridge);
+    lez.deploy(attest_id, program_methods::ATTEST_ELF).await?;
+    lez.deploy(bridge_id, program_methods::BRIDGE_ELF).await?;
+    println!(
+        "  deployed attest {attest_id} and bridge {bridge_id} (immutable, at fresh operator accounts); BRIDGE_ID image {}; deploy fees {}",
+        hex::encode(risc0_zkvm::sha::Digest::from(program_methods::BRIDGE_ID)),
+        before - lez.balance(lez.payer).await?
+    );
+
+    let before = lez.balance(lez.payer).await?;
+    let (id, genesis_time) = match init_with {
+        InitWith::Devnet(eth) => {
+            // devnet beacon instance over anvil (genesis 4000 slots ago; bootstrap at slot 100)
+            let genesis_time = now() - 4000 * 12;
+            let dn = beacon::Devnet::new(eth.chain_id, genesis_time, &DEVNET_KEY);
+            let ebh = b32(&unhex(&eth.block("latest").await?["hash"])?)?;
+            let (root, bootstrap) = dn.bootstrap(100, ebh);
+            let r = attest_init(&lez, &dn.cfg, root, bootstrap, dn.now_slot()).await?;
+            println!("  attest instance 0x{} (DEVNET BEACON over anvil chain {}, local only): Init tx {} block {}", hex::encode(r.0), eth.chain_id, r.1.hash, r.1.block);
+            (r.0, genesis_time)
+        }
+        InitWith::Sepolia(material) => {
+            let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(material)?)?;
+            let root = hx(m["bootstrap_root"]
+                .as_str()
+                .ok_or_else(|| anyhow!("material has no bootstrap_root"))?)?;
+            let bootstrap = lc_core::json::bootstrap_from_value(&m["bootstrap"])
+                .map_err(|e| anyhow!("{e:?}"))?;
+            let cfg = program_tests::sepolia_cfg();
+            let slot = (now() - cfg.genesis_time) / 12;
+            let r = attest_init(&lez, &cfg, root, bootstrap, slot).await?;
+            println!(
+                "  attest instance 0x{} (Sepolia, checkpoint 0x{}): Init tx {} block {}",
+                hex::encode(r.0),
+                hex::encode(root),
+                r.1.hash,
+                r.1.block
+            );
+            (r.0, 0)
+        }
+    };
+    println!(
+        "  attest Init fee {}",
+        before - lez.balance(lez.payer).await?
+    );
+    let s = LezSetup {
+        payer,
+        freezer,
+        holders,
+        lez_from,
+        devnet_genesis_time: genesis_time,
+        instance_id: hex::encode(id),
+        attest,
+        bridge,
+    };
+    save_json(&home.join("lez.json"), &s)?;
+    Ok(s)
+}
+
+/// A fresh local sequencer on `port` (dev mode).
+fn spawn_sequencer(home: &Path, port: u16, init_with: &InitWith<'_>) -> Result<()> {
+    // local runs listen on loopback only; the Sepolia run also serves signer 2 on signer host 2 over the
+    // LAN (anyone who can reach it can submit txs: docs/ARCHITECTURE.md §3.1), so it binds all interfaces
+    let bind = match init_with {
+        InitWith::Devnet(_) => "127.0.0.1",
+        InitWith::Sepolia(_) => "0.0.0.0",
+    };
     let mut c: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!(
         "{}/lez/sequencer/service/networks/local.json",
         vendor()
@@ -1754,111 +2036,7 @@ async fn setup_lez(home: &Path, port: u16, init_with: InitWith<'_>) -> Result<Le
                 "127.0.0.1:0",
             ])
             .env("RISC0_DEV_MODE", "1"),
-    )?;
-    let mut wc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!(
-        "{}/lez/wallet/configs/debug/wallet_config.json",
-        vendor()
-    ))?)?;
-    wc["sequencer"]["sequencer_addr"] = format!("http://127.0.0.1:{port}").into();
-    save_json(&home.join("wallet/wallet_config.json"), &wc)?;
-    for _ in 0..60 {
-        if wallet_cli(home, &["check-health"]).is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-    let bridge_key = hex::encode(bridge::host::deploy_key(program_methods::BRIDGE_ID));
-    let payer = parse_account(
-        &wallet_cli(
-            home,
-            &["account", "import", "public", "--secret", LEZ_PAYER_KEY],
-        )?,
-        "Public/",
-    )?;
-    wallet_cli(
-        home,
-        &["account", "import", "public", "--secret", ATTEST_DEPLOY_KEY],
-    )?;
-    wallet_cli(
-        home,
-        &["account", "import", "public", "--secret", &bridge_key],
-    )?;
-    let freezer = parse_account(&wallet_cli(home, &["account", "new", "public"])?, "Public/")?;
-    wallet_cli(
-        home,
-        &[
-            "auth-transfer",
-            "send",
-            "--from",
-            &format!("Public/{payer}"),
-            "--to",
-            &format!("Public/{freezer}"),
-            "--amount",
-            "10000000000",
-        ],
-    )?;
-    let mut holders = BTreeMap::new();
-    for name in ["A", "B"] {
-        holders.insert(
-            name.to_string(),
-            new_holder_wallet(home, name, &payer).await?.to_string(),
-        );
-    }
-    println!("  LEZ sequencer :{port} (fresh, RISC0_DEV_MODE=1); payer {payer}, freezer {freezer}; holders (one LEZ wallet each, root private account) A {} B {}", holders["A"], holders["B"]);
-
-    set_wallet_env(home);
-    let mut lez = Lez::open(payer.parse().map_err(|e| anyhow!("{e:?}"))?)?;
-    let lez_from = lez.head().await?;
-    let (attest, bridge) = (lez.attest, lez.bridge);
-    lez.deploy(attest, program_methods::ATTEST_ELF).await?;
-    lez.deploy(bridge, program_methods::BRIDGE_ELF).await?;
-    println!(
-        "  deployed attest {attest} and bridge {bridge} (immutable); BRIDGE_ID image {}",
-        hex::encode(risc0_zkvm::sha::Digest::from(program_methods::BRIDGE_ID))
-    );
-
-    let (id, genesis_time) = match init_with {
-        InitWith::Devnet(eth) => {
-            // devnet beacon instance over anvil (genesis 4000 slots ago; bootstrap at slot 100)
-            let genesis_time = now() - 4000 * 12;
-            let dn = beacon::Devnet::new(eth.chain_id, genesis_time, &DEVNET_KEY);
-            let ebh = b32(&unhex(&eth.block("latest").await?["hash"])?)?;
-            let (root, bootstrap) = dn.bootstrap(100, ebh);
-            let r = attest_init(&lez, &dn.cfg, root, bootstrap, dn.now_slot()).await?;
-            println!("  attest instance 0x{} (DEVNET BEACON over anvil chain {}, local only): Init tx {} block {}", hex::encode(r.0), eth.chain_id, r.1.hash, r.1.block);
-            (r.0, genesis_time)
-        }
-        InitWith::Sepolia(material) => {
-            let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(material)?)?;
-            let root = hx(m["bootstrap_root"]
-                .as_str()
-                .ok_or_else(|| anyhow!("material has no bootstrap_root"))?)?;
-            let bootstrap = lc_core::json::bootstrap_from_value(&m["bootstrap"])
-                .map_err(|e| anyhow!("{e:?}"))?;
-            let cfg = program_tests::sepolia_cfg();
-            let slot = (now() - cfg.genesis_time) / 12;
-            let r = attest_init(&lez, &cfg, root, bootstrap, slot).await?;
-            println!(
-                "  attest instance 0x{} (Sepolia, checkpoint 0x{}): Init tx {} block {}",
-                hex::encode(r.0),
-                hex::encode(root),
-                r.1.hash,
-                r.1.block
-            );
-            (r.0, 0)
-        }
-    };
-    let s = LezSetup {
-        payer,
-        freezer,
-        holders,
-        lez_from,
-        devnet_genesis_time: genesis_time,
-        instance_id: hex::encode(id),
-    };
-    let _ = attest;
-    save_json(&home.join("lez.json"), &s)?;
-    Ok(s)
+    )
 }
 
 /// Attest `Init` (instance id derived from the checkpoint root, as the program requires).
@@ -1948,10 +2126,10 @@ async fn setup_local(home: &Path) -> Result<()> {
         println!("  reusing the LEZ side of {}", home.display());
         serde_json::from_str::<LezSetup>(&std::fs::read_to_string(home.join("lez.json"))?)?
     } else {
-        setup_lez(home, LEZ_PORT, InitWith::Devnet(&eth)).await?
+        setup_lez(home, LezAt::Spawn(LEZ_PORT), InitWith::Devnet(&eth)).await?
     };
     set_wallet_env(home);
-    let lez = Lez::open(ls.payer.parse().map_err(|e| anyhow!("{e:?}"))?)?;
+    let lez = ls.open()?;
     let bridge = lez.bridge;
     let id: [u8; 32] = hx(&ls.instance_id)?;
     let dn = beacon::Devnet::new(eth.chain_id, ls.devnet_genesis_time, &DEVNET_KEY);
@@ -2033,6 +2211,7 @@ async fn setup_local(home: &Path) -> Result<()> {
         deposit_topic0: deposit_topic0(),
         zone_id: local_zone_id(),
         bridge_program_id: *bridge.value(),
+        attest_program_id: *lez.attest.value(),
         admin: payer.parse().map_err(|e| anyhow!("{e:?}"))?,
         freezer: freezer.parse().map_err(|e| anyhow!("{e:?}"))?,
         salt: {
@@ -2130,51 +2309,66 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         ])
         .status()?;
     ensure!(st.success(), "rfp021 fetch-update failed");
-    // B22_LEZ_PORT: run beside an older Sepolia-run sequencer that still holds 3053
-    let port = std::env::var("B22_LEZ_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(LEZ_PORT_SEPOLIA);
-    let ls = setup_lez(home, port, InitWith::Sepolia(material)).await?;
-    // RFP-021 relayer with its own wallet home and payer (dev genesis key B)
+    // B22_LEZ_RPC: an existing LEZ (the public testnet); otherwise a fresh sequencer on
+    // B22_LEZ_PORT (run beside an older Sepolia-run sequencer that still holds 3053)
+    let at = match std::env::var("B22_LEZ_RPC") {
+        Ok(url) => LezAt::Remote(url),
+        Err(_) => LezAt::Spawn(
+            std::env::var("B22_LEZ_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(LEZ_PORT_SEPOLIA),
+        ),
+    };
+    let remote = matches!(at, LezAt::Remote(_));
+    let ls = setup_lez(home, at, InitWith::Sepolia(material)).await?;
+    // RFP-021 relayer with its own wallet home and payer (dev genesis key B; remote: B22_LEZ_RELAYER_KEY,
+    // topped up by the b22 payer). `e2e` starts it and stops it as soon as it is not needed.
     let rw = home.join("relayer-wallet");
     std::fs::create_dir_all(&rw)?;
     std::fs::copy(
         home.join("wallet/wallet_config.json"),
         rw.join("wallet_config.json"),
     )?;
-    let out = Command::new(format!("{}/target/release/wallet", vendor()))
-        .args(["account", "import", "public", "--secret", LEZ_RELAYER_KEY])
-        .env("LEE_WALLET_HOME_DIR", &rw)
-        .env("LEE_WALLET_PASSWORD", "")
-        .env("SUPPRESS_VERBOSE_PRINTS", "1")
-        .output()?;
-    let rpayer = parse_account(&String::from_utf8_lossy(&out.stdout), "Public/")?;
+    let rkey = if remote {
+        env_key("B22_LEZ_RELAYER_KEY")?
+    } else {
+        hx(LEZ_RELAYER_KEY)?
+    };
+    let rpayer = bridge_cli::lez::import_public(&rw, rkey)?;
+    set_wallet_env(home);
+    let lez = ls.open()?;
+    if remote {
+        let f = Funding::from_env(true)?;
+        let have = lez.balance(rpayer).await?;
+        if have < f.relayer {
+            wallet_cli(
+                home,
+                &[
+                    "auth-transfer",
+                    "send",
+                    "--from",
+                    &format!("Public/{}", ls.payer),
+                    "--to",
+                    &format!("Public/{rpayer}"),
+                    "--amount",
+                    &(f.relayer - have).to_string(),
+                ],
+            )?;
+        }
+    }
     std::fs::write(
         home.join("relayer.toml"),
         format!(
             "beacon_endpoints = [\"{beacon}\", \"https://ethereum-sepolia-beacon-api.publicnode.com\"]\nstate_file = \"{}\"\noperator_key = \"bridge-op\"\nmax_defer_secs = 0\npoll_secs = 12\n[lez]\npayer = \"{rpayer}\"\nattest_program = \"{}\"\ninstance_id = \"0x{}\"\n",
             home.join("relayer-state.json").display(),
-            AccountId::new(consumers::ATTEST_PROGRAM),
+            ls.attest,
             ls.instance_id
         ),
     )?;
-    spawn(
-        home,
-        "relayer",
-        Command::new(&bin)
-            .args([
-                "run-relayer",
-                "--config",
-                home.join("relayer.toml").to_str().unwrap(),
-            ])
-            .env("LEE_WALLET_HOME_DIR", &rw)
-            .env("LEE_WALLET_PASSWORD", "")
-            .env("SUPPRESS_VERBOSE_PRINTS", "1"),
-    )?;
     println!(
-        "  RFP-021 relayer started (payer {rpayer}, log {})",
-        home.join("relayer.log").display()
+        "  RFP-021 relayer configured (payer {rpayer}, balance {}); `b22 e2e` runs it only while it needs attest headers",
+        lez.balance(rpayer).await?
     );
 
     // vault address from the deployer's CREATE nonce
@@ -2191,8 +2385,6 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         .await?)?;
     let d = alloy_primitives::Address::from(deployer);
     let (usdt, vault) = (d.create(n), d.create(n + 2));
-    set_wallet_env(home);
-    let lez = Lez::open(ls.payer.parse().map_err(|e| anyhow!("{e:?}"))?)?;
     let bc = BridgeConfig {
         instance_id: hx(&ls.instance_id)?,
         evm_chain_id: eth.chain_id,
@@ -2201,6 +2393,7 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         deposit_topic0: deposit_topic0(),
         zone_id: local_zone_id(),
         bridge_program_id: *lez.bridge.value(),
+        attest_program_id: *lez.attest.value(),
         admin: ls.payer.parse().map_err(|e| anyhow!("{e:?}"))?,
         freezer: ls.freezer.parse().map_err(|e| anyhow!("{e:?}"))?,
         salt: {
@@ -2243,9 +2436,10 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         a("B22_USER_KEY")?
     );
     println!(
-        "  bridge_program_id 0x{} (BRIDGE_ID {}); attest instance 0x{}",
+        "  bridge_program_id 0x{} (BRIDGE_ID {}); attest_program_id 0x{}; attest instance 0x{}",
         hex::encode(lez.bridge.value()),
         hex::encode(risc0_zkvm::sha::Digest::from(program_methods::BRIDGE_ID)),
+        hex::encode(lez.attest.value()),
         ls.instance_id
     );
     println!("  MEMBERSHIP_IMAGE_ID: L3's burn_member image (not set here)");
@@ -2467,13 +2661,29 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             .all(|n| c.notes_path(n).metadata().is_err()),
         "single run: notes/ must be empty (a fresh setup); there is no resume"
     );
+    ensure!(
+        !(c.lez_remote() && std::env::var("RISC0_DEV_MODE").is_ok_and(|v| v == "1")),
+        "LEZ at {} needs real proofs: unset RISC0_DEV_MODE",
+        c.lez_url
+    );
     let (usdt, du, de) = (c.usdt, D_USDT, D_ETH);
     println!("== TRANSCRIPT HEADER");
-    println!(
-        "   LEZ: sequencer runs with RISC0_DEV_MODE=1. LEZ private proofs are NOT generated and NOT\n   \
-         verified in this run; every \"LEZ dev-mode tx + inclusion\" time is execution + inclusion,\n   \
-         not proving. (One real LEZ Burn proof is measured separately, evidence/rfp022-sepolia.md.)"
-    );
+    if c.lez_remote() {
+        println!(
+            "   LEZ: {} (remote network, not spawned by this run). LEZ private proofs are generated on\n   \
+             this machine and verified by the network; every \"{}\" time includes proving.",
+            c.lez_url,
+            c.lez_step()
+        );
+    } else {
+        println!(
+            "   LEZ: local sequencer {} with RISC0_DEV_MODE=1. LEZ private proofs are NOT generated and NOT\n   \
+             verified in this run; every \"{}\" time is execution + inclusion,\n   \
+             not proving. (One real LEZ Burn proof is measured separately, evidence/rfp022-sepolia.md.)",
+            c.lez_url,
+            c.lez_step()
+        );
+    }
     println!(
         "   Ethereum releases: {}",
         match groth16_host {
@@ -2499,6 +2709,37 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
         hex::encode(c.cfg),
         h(&c.vault)
     );
+    let spend0 = lez_balances(&c).await?;
+
+    // Sepolia: the relayer runs only while the e2e needs attest headers (each Update costs ~55M
+    // LEZ on the testnet): until the instance is live for the deposit gate, then until the deposit
+    // blocks are recorded.
+    let relayer = if local {
+        None
+    } else {
+        let p = relayer_payer(home)?;
+        Some((p, c.lez.balance(p).await?, relayer_submissions(home)?))
+    };
+    if !local {
+        println!("== 0. RFP-021 relayer until the attest instance is live (deposit gate)");
+        let t = Instant::now();
+        start_relayer(home)?;
+        loop {
+            let lag = c
+                .eth
+                .block_number()
+                .await?
+                .saturating_sub(c.attest_block().await?);
+            if lag <= MAX_ATTEST_LAG {
+                break;
+            }
+            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        kill_pid(home, "relayer");
+        c.log
+            .lat("attest instance live (RFP-021 relayer, then stopped)", t);
+    }
 
     println!("== 1. A deposits USDT twice (one left unclaimed) and ETH twice");
     let u0 = c.deposit("A", usdt, du).await?;
@@ -2509,6 +2750,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
     println!("== 2. Ethereum finality + attest relay");
     let t = Instant::now();
     if c.local {
+        let before = c.lez.balance(c.lez.payer).await?;
         for dep in [&u0, &u1, &e0, &e1] {
             let r = c.devnet_record(hx(&dep.block_hash)?).await?;
             c.log.tx(
@@ -2521,12 +2763,21 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             "Ethereum finality + attest relay (devnet beacon: 4 Update txs)",
             t,
         );
+        println!(
+            "    attest Updates: 4 sent by the payer, total fee {} LEZ",
+            before - c.lez.balance(c.lez.payer).await?
+        );
     } else {
         let last = [&u0, &u1, &e0, &e1]
             .iter()
             .map(|x| x.block_number)
             .max()
             .unwrap();
+        // the relayer would pay for every finality advance before this one: start it only now
+        while qty(&c.eth.block("finalized").await?["number"])? < last {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        start_relayer(home)?;
         loop {
             let recs = c.recorded().await?;
             let mut ok = false;
@@ -2546,10 +2797,14 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             if ok {
                 break;
             }
+            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
-        c.log
-            .lat("Ethereum finality + attest relay (RFP-021 relayer)", t);
+        kill_pid(home, "relayer");
+        c.log.lat(
+            "Ethereum finality + attest relay (RFP-021 relayer, then stopped)",
+            t,
+        );
     }
 
     println!("== 3. A claims USDT i=0, ETH i=0 and ETH i=1 privately");
@@ -2597,7 +2852,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
          deployment.json (public deployment facts), wallets/A/wallet_config.json (RPC endpoint)"
     );
     let t = Instant::now();
-    Lez::restore_at(&wd, &phrase, c.lez.payer).await?;
+    Lez::restore_at(&wd, &phrase).await?;
     let a_after = c.holder("A")?;
     ensure!(
         a_after == a_before,
@@ -2776,10 +3031,31 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
     for (s, ch, i) in &c.log.txs {
         println!("| {s} | {ch} | {i} |");
     }
-    println!("\n== latency table (LEZ rows: dev mode, no proving)");
+    println!(
+        "\n== latency table (LEZ rows: {})",
+        if c.lez_remote() {
+            "real proofs, proving included"
+        } else {
+            "dev mode, no proving"
+        }
+    );
     println!("| step | seconds |\n|---|---:|");
     for (s, x) in &c.log.lat {
         println!("| {s} | {x:.1} |");
+    }
+    println!("\n== LEZ spend in this e2e (native units; setup costs are in the setup lines)");
+    println!("| role | account | start | end | spent |\n|---|---|---:|---:|---:|");
+    for ((role, a, s), (_, _, e)) in spend0.iter().zip(lez_balances(&c).await?) {
+        println!("| {role} | {a} | {s} | {e} | {} |", *s as i128 - e as i128);
+    }
+    if let Some((p, b0, (n0, f0))) = relayer {
+        let ((n, f), b1) = (relayer_submissions(home)?, c.lez.balance(p).await?);
+        println!(
+            "\n== RFP-021 relayer (payer {p}): {} Update submissions recorded ({} failed), total fee {} LEZ (payer balance {b0} -> {b1})",
+            n - n0,
+            f - f0,
+            b0 - b1
+        );
     }
     println!(
         "\nb22 e2e --{}: PASS in {:.0} s (one run, no resume)",
@@ -2787,6 +3063,32 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
         t0.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// `(role, account, balance)` of every LEZ account the e2e spends from.
+async fn lez_balances(c: &Ctx) -> Result<Vec<(String, AccountId, u128)>> {
+    let mut v = vec![(
+        "payer (admin)".to_string(),
+        c.lez.payer,
+        c.lez.balance(c.lez.payer).await?,
+    )];
+    let fz: AccountId = c.st.freezer_lez.parse().map_err(|e| anyhow!("{e:?}"))?;
+    v.push(("freezer".into(), fz, c.lez.balance(fz).await?));
+    for n in c.holder_names()? {
+        let l = c.hlez(&n)?;
+        let hd = l.holder()?;
+        v.push((
+            format!("{n} public root"),
+            hd.public,
+            c.lez.balance(hd.public).await?,
+        ));
+        v.push((
+            format!("{n} private (fees)"),
+            hd.account,
+            l.private_balance(hd.account)?,
+        ));
+    }
+    Ok(v)
 }
 
 // ------------------------------------------------------------------ CLI
@@ -2812,7 +3114,8 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 
 const USAGE: &str = "\
 b22 e2e --local                      anvil + local vault + fresh LEZ sequencer, mock seal (RISC0_DEV_MODE)
-b22 e2e --sepolia --groth16-host prover-host  one run, no resume (needs `b22 setup --sepolia` + the deploy)
+b22 e2e --sepolia --groth16-host prover-host  one run, no resume (needs `b22 setup --sepolia` + the deploy;
+                                      LEZ is the network named by B22_LEZ_RPC at setup, else a fresh sequencer)
 b22 derive <holder> <tok> <d> <i>     C_i, recipient_i
 b22 deposit|claim|burn <holder> <tok> <d>
 b22 transfer <from> <to> <tok> <amount> ; b22 receive <holder>
@@ -2821,7 +3124,7 @@ b22 gen-signer [--key-file <f>]       new root-signer key on THIS machine; print
 b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 b22 freezer cancel <tok> ; b22 freezer watch [--loop]
-b22 addr <ENV_VAR> ; b22 setup --local | --sepolia --signer-2 <addr>
+b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
 Run home: B22_HOME (default target/b22-<network>). Keys come from the environment only; see the
 doc comment of crates/bridge-cli/src/main.rs.
 ";
@@ -2939,8 +3242,14 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if cmd == "addr" {
-        // address of a key read from an environment variable (the key itself is never printed)
-        println!("{}", h(&signer_address(&env_key(arg(&args, 1)?)?)?));
+        // address of a key read from an environment variable (the key itself is never printed);
+        // `--lez`: its LEZ public account id (e.g. B22_LEZ_PAYER_KEY, to fund it)
+        let k = env_key(arg(&args, 1)?)?;
+        if args.iter().any(|a| a == "--lez") {
+            println!("{}", bridge_cli::lez::key_account(k));
+        } else {
+            println!("{}", h(&signer_address(&k)?));
+        }
         return Ok(());
     }
     let mut c = Ctx::load(&home).await?;
@@ -3123,7 +3432,7 @@ async fn main() -> Result<()> {
                         dir.join("wallet_config.json"),
                     )?;
                 }
-                Lez::restore_at(&dir, &std::fs::read_to_string(f)?, c.lez.payer).await?;
+                Lez::restore_at(&dir, &std::fs::read_to_string(f)?).await?;
             }
             c.recover(holder).await?;
         }

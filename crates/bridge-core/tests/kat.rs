@@ -33,7 +33,7 @@ fn zone_and_topics() {
 fn config_id_kat() {
     assert_eq!(
         hex(config_id(&config())),
-        "30d8cb579a8707e0e4cf25cb2305f91f6315bd40eb5b3db98237f6f60a9a1922"
+        "54539d6c865f2457d68f80691e61e3248cbfe8f3de63cbc968161e6d30841f4c"
     );
 }
 
@@ -48,33 +48,33 @@ fn seed_derivations_kat() {
     let nk0 = nk(&sk, &cfg, &TOK, D, 0);
     assert_eq!(
         hex(nk0),
-        "eb30370cbcee2540bdbdb3fb420345e5ca77c8282b4d75e15feef74f0013eda9"
+        "7564a3b8f97d1aa7e39b4d478dc9dd86f42a71374853cb6bae22289c40621dc6"
     );
     assert_eq!(
         hex(commit(&nk0)),
-        "670a77d1ab98d32b5f8ed215f832bc289ba66a3412d309f48f12ff9723f42c75"
+        "41f44f17617de03fc8a51f97c7e8698dcc83923089fe2cd8650fedea32b9f1fc"
     );
     assert_eq!(
         hex(pnf(&nk0)),
-        "38241b95210dde214155c6bffa22061481097e5d900a77b8e8ba754956cc92c1"
+        "d12b9a3436b4b5c0c4ccee91e28676a2c9f0078af3347ac48016a128066e033a"
     );
     assert_eq!(
         hex(rk0()),
-        "6f88f0ad370f11f529b1d2cf589f16e21971ddd64c7f3068ee236a7058e764ca"
+        "67bac60de6e10d5872c198bfab75dc68ac10be17add954b4a1e42c0bb58d445e"
     );
     assert_eq!(
         hex(ek(&sk, &cfg, 0).unwrap()),
-        "42e86b190ca5a6118dbe2dc439104c1c0d4b215dc78f602c84560563dde2ac8c"
+        "3ff2749649cc3ba8352f7e1b9c873122679fd28046502514675afc9de5ff8e5d"
     );
     let r0 = recipient(&sk, &cfg, 0).unwrap();
-    assert_eq!(hex(r0), "b628cc4a7113e41e8ab3a4d446a00f51a3e5ca75");
+    assert_eq!(hex(r0), "df9a35e472967f6d6d733667d7cce8ee133663d1");
     assert_eq!(
         hex(burn_commitment(&rk0(), &r0)),
-        "25f4ad6bcc2174bd66981c6ac2b5c81714c09bfd6724b3973cbc8ba6874ab3ca"
+        "baf9037c952a357d0efe5f5c5476bb33814479488e05cf2d34933f2fcfdc4ccb"
     );
     assert_eq!(
         hex(burn_nullifier(&rk0())),
-        "5a7d2a0ac256a31b543b478f3a54180ee1b8b13cb73688108f85b9aee7213a36"
+        "9f751cd20a58917c7b6e8e12fe3a6687db74e8c5756c0d712082b10db00c5781"
     );
 }
 
@@ -103,19 +103,19 @@ fn pda_kat() {
     let nk0 = nk(&sk(&SEED), &cfg, &TOK, D, 0);
     assert_eq!(
         hex(config_pda(&b, &cfg)),
-        "af91af8d4c9485e83df225ffbe16a826faa7b58146d9c8100b3333ce131b26e0"
+        "9e9bf179a837f45bbce71ca37cc8ea59438c1a21be4e4998faa3a8934fd377cf"
     );
     assert_eq!(
         hex(token_pda(&b, &cfg, &TOK)),
-        "c6ef7f30b17fecee21b4186f204ea08607df2d5bbcf2cf39b59e37d7c226e9f6"
+        "cf2566b02630c8d0b8dad0d43c271ee97b73b65b509cccfdf2560ec135e1924e"
     );
     assert_eq!(
         hex(leaf_pda(&b, &cfg, &TOK, D, 5)),
-        "ff89ce0353014f11a423e8b0ede3e92cbf5262ecbbe3f409f3d6e16f6283f5ab"
+        "1cd070adc31cb63c706d7b6cbfd6828efe76bd2a4f4a840eda4673b09042958b"
     );
     assert_eq!(
         hex(n_pda(&b, &pnf(&nk0))),
-        "a33d798165ff8b33deea139d5a3a192ecdc38acf3727c9cfc65080bee7ab5e8d"
+        "8b4b9d493b54ef97e4836fbbe6cc4049342ea6a6a5270920f212af25709c905c"
     );
 }
 
@@ -134,7 +134,7 @@ fn root_digest_kat() {
     };
     assert_eq!(
         hex(a.digest()),
-        "f18977f35dc3ce7e3e553a25a9e352818a30d4da1b8d3c31cb6981083d3e61cc"
+        "2eaa319fcc09f10a13eedf9a7490a93db10f2759aa3d100cf85318d30a1339a4"
     );
 }
 
@@ -154,10 +154,10 @@ fn release_journal_kat() {
         fee: FEE,
     };
     assert_eq!(j.encode().len(), 352);
-    assert_eq!(hex(j.encode()), "623032322f72656c2f76310000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aa36a7000000000000000000000000333333333333333333333333333333333333333330d8cb579a8707e0e4cf25cb2305f91f6315bd40eb5b3db98237f6f60a9a1922000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000000000000000000000000000000000000000000005f5e10088888888888888888888888888888888888888888888888888888888888888885a7d2a0ac256a31b543b478f3a54180ee1b8b13cb73688108f85b9aee7213a36000000000000000000000000b628cc4a7113e41e8ab3a4d446a00f51a3e5ca75000000000000000000000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000000000000000000000000000000000000000000000000000000000f4240");
+    assert_eq!(hex(j.encode()), "623032322f72656c2f76310000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aa36a7000000000000000000000000333333333333333333333333333333333333333354539d6c865f2457d68f80691e61e3248cbfe8f3de63cbc968161e6d30841f4c000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000000000000000000000000000000000000000000005f5e10088888888888888888888888888888888888888888888888888888888888888889f751cd20a58917c7b6e8e12fe3a6687db74e8c5756c0d712082b10db00c5781000000000000000000000000df9a35e472967f6d6d733667d7cce8ee133663d1000000000000000000000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000000000000000000000000000000000000000000000000000000000f4240");
     assert_eq!(
         hex(j.digest()),
-        "1aeb5afd6d743f6585a6c42c2bc48d56650800ce9152c660e6a611ac56c9ce26"
+        "aac582bfaf22cc5465423a0cce75abe37a43665fc4eb1ee73401cc82d5b2ad24"
     );
 }
 
@@ -217,7 +217,7 @@ fn messages_roundtrip() {
 }
 
 /// The bridge program's `fresh` (create-once PDAs accept a squatted `Holdings`) relies on no real
-/// PDA state decoding as `Holdings`: config (286 B), nullifier marker (1 B), leaf (32 B) never; a
+/// PDA state decoding as `Holdings`: config (318 B), nullifier marker (1 B), leaf (32 B) never; a
 /// token state only when its length is 4 + 68·u32le(cfg[..4]), not for any denom/tree count here.
 #[test]
 fn pda_states_do_not_decode_as_holdings() {
@@ -228,7 +228,7 @@ fn pda_states_do_not_decode_as_holdings() {
         paused_burn: true,
     })
     .unwrap();
-    assert_eq!(cs.len(), 286);
+    assert_eq!(cs.len(), 318);
     assert!(!holds(&cs));
     assert!(!holds(&[1]));
     for b in 0..=255u8 {

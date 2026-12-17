@@ -115,6 +115,9 @@ pub struct BridgeConfig {
     pub deposit_topic0: [u8; 32],
     pub zone_id: [u8; 32],
     pub bridge_program_id: [u8; 32],
+    /// Account id of the deployed attest program the bridge asks for header roots (`CheckRoot`).
+    /// A deployment parameter like `bridge_program_id`: fixed by `config_id`, which the vault pins.
+    pub attest_program_id: [u8; 32],
     pub admin: AccountId,
     pub freezer: AccountId,
     pub salt: [u8; 32],

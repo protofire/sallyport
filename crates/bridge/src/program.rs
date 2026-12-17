@@ -48,7 +48,7 @@ fn holdings(input: &ReceiveInput) -> Holdings {
 
 /// A create-once PDA is fresh when empty or when it holds only a `Holdings` a `Credit` squatted
 /// there, which is then overwritten (the squatter loses the amount; no PDA can spend it). No real
-/// PDA state decodes as `Holdings` (len = 4 + 68·n): config 286 B, leaf 32 B, nullifier 1 B never;
+/// PDA state decodes as `Holdings` (len = 4 + 68·n): config 318 B, leaf 32 B, nullifier 1 B never;
 /// a token state only if its length is 4 + 68·u32le(cfg[..4]), and only the admin reaches that site
 /// (bridge-core test `pda_states_do_not_decode_as_holdings`).
 fn fresh(input: &ReceiveInput) -> bool {
@@ -107,14 +107,15 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
                     fail(ERR_FROZEN);
                 }
                 let id = st.config.instance_id;
+                let attest = AccountId::new(st.config.attest_program_id);
                 Response::keep_state()
                     .send(SyncMessage::new(
                         Actor::new(
                             AccountId::for_public_pda(
-                                &AccountId::new(consumers::ATTEST_PROGRAM),
+                                &attest,
                                 &PdaSeed::new(hroot_seed(&id, &root)),
                             ),
-                            AccountId::new(consumers::ATTEST_PROGRAM),
+                            attest,
                         ),
                         &AttestMsg::CheckRoot {
                             instance_id: id,

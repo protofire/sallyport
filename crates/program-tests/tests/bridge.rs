@@ -46,9 +46,9 @@ const FEE_BURN: u128 = 0;
 const ADMIN_KEY: [u8; 32] = [0xAD; 32];
 const FREEZER_KEY: [u8; 32] = [0xF2; 32];
 
-/// `bridge_program_id`: the account of the image-derived deploy key ([`host::deploy_key`]).
+/// `bridge_program_id`: the account of a test deploy key (the program id is a deployment parameter).
 fn bridge_id() -> AccountId {
-    key_id(host::deploy_key(BRIDGE_ID))
+    key_id([0xB2; 32])
 }
 
 fn key(k: [u8; 32]) -> PublicAccountSecret {
@@ -85,6 +85,7 @@ fn bridge_cfg(salt: u8) -> BridgeConfig {
         deposit_topic0: bc::deposit_topic0(),
         zone_id: bc::local_zone_id(),
         bridge_program_id: *bridge_id().value(),
+        attest_program_id: *attest_program_id().value(),
         admin: key_id(ADMIN_KEY),
         freezer: key_id(FREEZER_KEY),
         salt: [salt; 32],
@@ -778,6 +779,22 @@ fn credit_cannot_squat_next_leaf_pda() {
         r.err()
     );
     assert_eq!(fx.c.state_of(leaf), burn_b(9).to_vec());
+}
+
+/// A deposit's nullifier PDA, squatted by a `Credit` before the depositor claims, still takes the
+/// honest claim (`Spend`): the depositor is credited and N holds the spent marker.
+#[test]
+fn credit_cannot_squat_nullifier_pda() {
+    let mut fx = setup();
+    let (mut a, mut b) = (Holder::new(0x63), Holder::new(0x64));
+    fx.claim(&mut a, 0).unwrap();
+    let n = bc::pnf(&nk(2)); // deposit 1, B's
+    let np = Actor::new(bc::n_pda(&fx.bridge, &n), fx.bridge);
+    squat(&mut fx, &mut a, np, n);
+    let r = fx.claim(&mut b, 1);
+    assert!(r.is_ok(), "honest claim after N squat: {:?}", r.err());
+    assert!(b.on_chain(&fx.c), "B credited d - fee_mint");
+    assert_eq!(fx.c.state_of(np), vec![1]);
 }
 
 /// A squatted config PDA still takes `InitConfig`, a squatted token PDA still takes `RegisterToken`.

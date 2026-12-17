@@ -17,10 +17,6 @@ pub struct PrivateCall {
     pub evidence: Vec<(AccountId, [u8; 32])>,
 }
 
-fn attest() -> AccountId {
-    AccountId::new(consumers::ATTEST_PROGRAM)
-}
-
 /// Header-accumulator root a `Claim` proves membership in (`None` if the path is malformed).
 pub fn claim_root(msg: &BridgeMsg) -> Option<[u8; 32]> {
     let BridgeMsg::Claim {
@@ -51,12 +47,13 @@ pub fn claim(bridge: AccountId, msg: BridgeMsg) -> Option<PrivateCall> {
     let cfg = config_id(bridge_cfg);
     let n = pnf(nk);
     let hroot = hroot_seed(&bridge_cfg.instance_id, &root);
+    let attest = AccountId::new(bridge_cfg.attest_program_id);
     Some(PrivateCall {
         public_actors: vec![
             Actor::new(config_pda(&bridge, &cfg), bridge),
             Actor::new(
-                AccountId::for_public_pda(&attest(), &lee_core::program::PdaSeed::new(hroot)),
-                attest(),
+                AccountId::for_public_pda(&attest, &lee_core::program::PdaSeed::new(hroot)),
+                attest,
             ),
             Actor::new(token_pda(&bridge, &cfg, &token_entry.tok), bridge),
             Actor::new(n_pda(&bridge, &n), bridge),
@@ -117,21 +114,4 @@ pub fn next_index(token_state: &TokenState, d: u128) -> u64 {
         .iter()
         .find(|(x, _)| *x == d)
         .map_or(0, |(_, f)| f.leaves)
-}
-
-/// Deploy key of the bridge program header account, derived from its risc0 image id:
-/// `sha256("b022/deploy-key" ‖ image_id as LE words)`. `bridge_program_id` is the account of
-/// this key as a LEZ account secret (`lee::signature::public_account_id`, as `ATTEST_DEPLOY_KEY`).
-/// Public on purpose, like `consumers::ATTEST_DEPLOY_KEY`: the program is deployed immutable,
-/// the key only fixes the address. shortcut: anyone can derive the key and deploy first at that
-/// address on a shared network; deploy before publishing the image id, or switch to a private
-/// deploy key for a public testnet.
-pub fn deploy_key(image_id: [u32; 8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"b022/deploy-key");
-    for w in image_id {
-        h.update(w.to_le_bytes());
-    }
-    h.finalize().into()
 }

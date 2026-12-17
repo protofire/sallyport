@@ -33,6 +33,7 @@ pub fn config() -> BridgeConfig {
         deposit_topic0: deposit_topic0(),
         zone_id: local_zone_id(),
         bridge_program_id: BRIDGE,
+        attest_program_id: [0x45; 32],
         admin: AccountId::new([0x55; 32]),
         freezer: AccountId::new([0x66; 32]),
         salt: [0x77; 32],

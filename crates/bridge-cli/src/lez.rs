@@ -102,41 +102,44 @@ pub fn names_live(txs: &[(bool, Vec<Actor>)], actor: &Actor) -> bool {
 }
 
 impl Lez {
-    pub fn open(payer: AccountId) -> Result<Self> {
+    /// `attest`, `bridge`: the deployed program ids (deployment parameters, `BridgeConfig`).
+    pub fn open(payer: AccountId, attest: AccountId, bridge: AccountId) -> Result<Self> {
         Self::open_at(
             &std::path::PathBuf::from(std::env::var("LEE_WALLET_HOME_DIR")?),
             payer,
+            attest,
+            bridge,
         )
     }
 
     /// The wallet at `home` (`wallet_config.json` + `storage.json`, unencrypted).
-    pub fn open_at(home: &std::path::Path, payer: AccountId) -> Result<Self> {
-        let w = if home.join("storage.json").exists() {
-            WalletCore::new_update_chain(
-                home.join("wallet_config.json"),
-                home.join("storage.json"),
-                None,
-                "",
-            )
-            .map_err(ef)?
-        } else {
-            // a reader (e.g. the root signer on signer host 2) gets a fresh empty wallet: no keys copied around
-            let (w, _) = WalletCore::new_init_storage(
-                home.join("wallet_config.json"),
-                home.join("storage.json"),
-                None,
-                "",
-            )
-            .map_err(ef)?;
-            w.store_persistent_data().map_err(ef)?;
-            w
-        };
+    pub fn open_at(
+        home: &std::path::Path,
+        payer: AccountId,
+        attest: AccountId,
+        bridge: AccountId,
+    ) -> Result<Self> {
         Ok(Self {
-            w,
+            w: wallet_at(home)?,
             payer,
-            bridge: crate::lez::bridge_program_id(),
-            attest: AccountId::new(consumers::ATTEST_PROGRAM),
+            bridge,
+            attest,
         })
+    }
+
+    /// Native balance of a public account.
+    pub async fn balance(&self, a: AccountId) -> Result<u128> {
+        self.w.get_account_balance(a).await.map_err(ef)
+    }
+
+    /// Native balance of a private account of this wallet, as its storage last saw it.
+    pub fn private_balance(&self, a: AccountId) -> Result<u128> {
+        self.w
+            .get_account_private(a)
+            .ok_or_else(|| anyhow!("{a} is not a private account of this wallet"))?
+            .data
+            .native_balance()
+            .map_err(ef)
     }
 
     pub fn catalog(&self) -> ProgramCatalog {
@@ -379,11 +382,7 @@ impl Lez {
 
     /// Recovery of a wiped wallet from its mnemonic alone: fresh storage at `home`, key trees
     /// regenerated from the phrase, every block rescanned for the accounts' notes.
-    pub async fn restore_at(
-        home: &std::path::Path,
-        phrase: &str,
-        payer: AccountId,
-    ) -> Result<Self> {
+    pub async fn restore_at(home: &std::path::Path, phrase: &str) -> Result<()> {
         let m: bip39::Mnemonic = phrase.trim().parse().map_err(ef)?;
         let (mut w, _) = WalletCore::new_init_storage(
             home.join("wallet_config.json"),
@@ -396,7 +395,7 @@ impl Lez {
         // depth 1 = the root nodes, where the bridge holder and its funding account live
         w.restore_keys(1).await.map_err(ef)?;
         w.store_persistent_data().map_err(ef)?;
-        Self::open_at(home, payer)
+        Ok(())
     }
 
     pub fn holder(&self) -> Result<WalletHolder> {
@@ -413,9 +412,29 @@ pub fn public_actors(tx: &LeeTransaction) -> Vec<Actor> {
     }
 }
 
-/// `bridge_program_id` = account of the image-derived deploy key.
-pub fn bridge_program_id() -> AccountId {
-    key_account(bridge::host::deploy_key(program_methods::BRIDGE_ID))
+/// The wallet at `home`; a new empty one if it has no storage yet (e.g. a reader such as the root
+/// signer on signer host 2: no keys copied around).
+fn wallet_at(home: &std::path::Path) -> Result<Wallet> {
+    let (cfg, storage) = (home.join("wallet_config.json"), home.join("storage.json"));
+    if storage.exists() {
+        return WalletCore::new_update_chain(cfg, storage, None, "").map_err(ef);
+    }
+    let (w, _) = WalletCore::new_init_storage(cfg, storage, None, "").map_err(ef)?;
+    w.store_persistent_data().map_err(ef)?;
+    Ok(w)
+}
+
+/// Imports the public account secret `k` into the wallet at `home` without putting it on a
+/// command line; returns its account id.
+pub fn import_public(home: &std::path::Path, k: [u8; 32]) -> Result<AccountId> {
+    let mut w = wallet_at(home)?;
+    let s = lee::signature::PublicAccountSecret::new(k);
+    let id = lee::signature::public_account_id(&s);
+    w.storage_mut()
+        .key_chain_mut()
+        .add_imported_public_account(s);
+    w.store_persistent_data().map_err(ef)?;
+    Ok(id)
 }
 
 pub fn key_account(k: [u8; 32]) -> AccountId {
