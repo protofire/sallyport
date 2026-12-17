@@ -7,7 +7,9 @@
 //!   the entry the private side used, updates supply/fees/Frontier, then `Spend` → N PDA or
 //!   `WriteLeaf` → leaf PDA (both recompute the token PDA from `(cfg, tok)`).
 //! - `Transfer` (private root call) → sealed async `Credit` to `to`; `Credit` is applied only
-//!   from this program and only on an authorized (owner-received) account.
+//!   from this program. Since LEZ v0.4.1 an async delivery carries no grant, so `to` may be any
+//!   account, including one of this program's own PDAs (made public by the sender): every
+//!   create-once PDA therefore treats a squatted `Holdings` as empty ([`fresh`]).
 //! - `Admin` / `Freeze`: seat (admin or freezer's own account, signed) → config PDA (checks the
 //!   role) → token PDA for per-token ops.
 //!
@@ -44,6 +46,15 @@ fn holdings(input: &ReceiveInput) -> Holdings {
     }
 }
 
+/// A create-once PDA is fresh when empty or when it holds only a `Holdings` a `Credit` squatted
+/// there, which is then overwritten (the squatter loses the amount; no PDA can spend it). No real
+/// PDA state decodes as `Holdings` (len = 4 + 68·n): config 286 B, leaf 32 B, nullifier 1 B never;
+/// a token state only if its length is 4 + 68·u32le(cfg[..4]), and only the admin reaches that site
+/// (bridge-core test `pda_states_do_not_decode_as_holdings`).
+fn fresh(input: &ReceiveInput) -> bool {
+    input.pre_state.is_empty() || borsh::from_slice::<Holdings>(&input.pre_state).is_ok()
+}
+
 fn set_holdings(h: &Holdings) -> Response {
     Response::set_state(borsh::to_vec(h).unwrap())
 }
@@ -54,7 +65,7 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
         BridgeMsg::InitConfig(c) => {
             let cfg = config_id(&c);
             if input.receiver.account_id != config_pda(&me, &cfg)
-                || !input.pre_state.is_empty()
+                || !fresh(input)
                 || c.bridge_program_id != *me.value()
                 || c.deposit_topic0 != deposit_topic0()
             {
@@ -151,7 +162,7 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
             {
                 fail(ERR_UNAUTHORIZED);
             }
-            if !input.pre_state.is_empty() {
+            if !fresh(input) {
                 fail(ERR_ALREADY_CLAIMED);
             }
             Response::set_state(vec![1])
@@ -297,7 +308,7 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
             {
                 fail(ERR_UNAUTHORIZED);
             }
-            if !input.pre_state.is_empty() {
+            if !fresh(input) {
                 fail(ERR_MALFORMED);
             }
             Response::set_state(b.to_vec())
@@ -435,7 +446,7 @@ fn admin(input: &ReceiveInput, me: AccountId, op: Op) -> Response {
         }
         return match op {
             Op::Admin(AdminOp::RegisterToken { cfg, entry }) => {
-                if !input.pre_state.is_empty() || !valid_entry(&entry) {
+                if !fresh(input) || !valid_entry(&entry) {
                     fail(ERR_MALFORMED);
                 }
                 Response::set_state(

@@ -741,6 +741,77 @@ fn credit_forged_and_transfer_overdraft() {
     assert!(code_in(&e, 1305), "{e:?}");
 }
 
+/// A holder's private `Transfer { amount: 0, to: pda }` with `pda` declared public (free `Pda`
+/// admission evidence: the seeds are public): the `Credit` is promoted and squats a `Holdings`
+/// on that create-once bridge PDA. Returns the squatted state (asserted non-empty).
+fn squat(fx: &mut Fx, h: &mut Holder, pda: Actor, seed: [u8; 32]) -> Vec<u8> {
+    let mut attack = host::transfer(fx.cfg, TOK, 0, pda.account_id);
+    attack.public_actors = vec![pda];
+    attack.evidence = vec![(fx.bridge, seed)];
+    let tx = fx.prove_call(h, &attack, vec![]).unwrap();
+    fx.c.settle_private(&tx).unwrap();
+    h.commit(h.h.clone()); // amount 0: holdings unchanged, account nonce advanced
+    let st = fx.c.state_of(pda);
+    assert!(!st.is_empty(), "squat did not land");
+    st
+}
+
+/// The next burn leaf PDA, squatted by a `Credit`, still takes the honest `Burn` (WriteLeaf).
+#[test]
+fn credit_cannot_squat_next_leaf_pda() {
+    let mut fx = setup();
+    let (mut a, mut b) = (Holder::new(0x60), Holder::new(0x61));
+    fx.claim(&mut a, 0).unwrap();
+    fx.claim(&mut b, 1).unwrap();
+    let idx = host::next_index(&fx.token_state(), D);
+    let seed = bc::leaf_seed(&fx.cfg, &TOK, D, idx);
+    let leaf = Actor::new(bc::leaf_pda(&fx.bridge, &fx.cfg, &TOK, D, idx), fx.bridge);
+    squat(&mut fx, &mut a, leaf, seed);
+    let call = fx.burn_call(idx, burn_b(9));
+    let tx = fx.prove_call(&b, &call, vec![]);
+    let r = tx
+        .map_err(|e| Fail::Other(format!("{e:?}")))
+        .and_then(|t| fx.c.settle_private(&t));
+    assert!(
+        r.is_ok(),
+        "honest burn at index {idx} after squat: {:?}",
+        r.err()
+    );
+    assert_eq!(fx.c.state_of(leaf), burn_b(9).to_vec());
+}
+
+/// A squatted config PDA still takes `InitConfig`, a squatted token PDA still takes `RegisterToken`.
+#[test]
+fn credit_cannot_squat_config_or_token_pda() {
+    let mut fx = setup();
+    let mut a = Holder::new(0x62);
+    fx.claim(&mut a, 0).unwrap();
+    // config PDA of a not-yet-initialised config
+    let b7 = bridge_cfg(7);
+    let cfg7 = bc::config_id(&b7);
+    let cp = fx.config_actor(&cfg7);
+    squat(&mut fx, &mut a, cp, bc::config_seed(&cfg7));
+    fx.init_config(&b7).unwrap();
+    let cs: bc::ConfigState = borsh::from_slice(&fx.c.state_of(cp)).unwrap();
+    assert_eq!(cs.config, b7);
+    // token PDA of a not-yet-registered token
+    let tp2 = fx.token_actor(&fx.cfg, &TOK2);
+    let seed = bc::token_seed(&fx.cfg, &TOK2);
+    squat(&mut fx, &mut a, tp2, seed);
+    let mut e2 = entry();
+    e2.tok = TOK2;
+    fx.admin(
+        ADMIN_KEY,
+        bc::AdminOp::RegisterToken {
+            cfg: fx.cfg,
+            entry: e2,
+        },
+    )
+    .unwrap();
+    let ts: TokenState = borsh::from_slice(&fx.c.state_of(tp2)).unwrap();
+    assert_eq!((ts.entry.tok, ts.supply), (TOK2, 0));
+}
+
 // ------------------------------------------------------------------ claim
 
 #[test]

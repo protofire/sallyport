@@ -215,3 +215,66 @@ fn messages_roundtrip() {
     assert_eq!(bytes.len(), 1 + 32 + 20 + 16 + 8 + 32);
     assert_eq!(borsh::from_slice::<BridgeMsg>(&bytes).unwrap(), m);
 }
+
+/// The bridge program's `fresh` (create-once PDAs accept a squatted `Holdings`) relies on no real
+/// PDA state decoding as `Holdings`: config (286 B), nullifier marker (1 B), leaf (32 B) never; a
+/// token state only when its length is 4 + 68·u32le(cfg[..4]), not for any denom/tree count here.
+#[test]
+fn pda_states_do_not_decode_as_holdings() {
+    let holds = |b: &[u8]| borsh::from_slice::<Holdings>(b).is_ok();
+    let cs = borsh::to_vec(&ConfigState {
+        config: config(),
+        paused_mint: false,
+        paused_burn: true,
+    })
+    .unwrap();
+    assert_eq!(cs.len(), 286);
+    assert!(!holds(&cs));
+    assert!(!holds(&[1]));
+    for b in 0..=255u8 {
+        assert!(!holds(&[b; 32]));
+    }
+    let cfg = config_id(&config());
+    for k in 0..8usize {
+        for t in 0..=k {
+            let st = TokenState {
+                cfg,
+                entry: TokenEntry {
+                    tok: TOK,
+                    decimals: 6,
+                    denoms: (0..k as u128)
+                        .map(|d| DenomEntry {
+                            d: d + 1,
+                            fee_mint: 0,
+                            fee_burn: 0,
+                        })
+                        .collect(),
+                    supply_cap: u128::MAX,
+                    mint_open: true,
+                    paused_mint: false,
+                    paused_burn: false,
+                },
+                supply: 7,
+                fees: 0,
+                trees: (0..t as u128)
+                    .map(|d| {
+                        (
+                            d + 1,
+                            Frontier {
+                                leaves: 3,
+                                nodes: [[9; 32]; BURN_TREE_DEPTH],
+                            },
+                        )
+                    })
+                    .collect(),
+            };
+            assert!(
+                !holds(&borsh::to_vec(&st).unwrap()),
+                "token state k={k} t={t}"
+            );
+        }
+    }
+    // and a squat does decode (so `fresh` overwrites it)
+    let squat: Holdings = [((cfg, TOK), 0u128)].into();
+    assert!(holds(&borsh::to_vec(&squat).unwrap()));
+}

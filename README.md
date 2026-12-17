@@ -101,7 +101,7 @@ Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs de
 | erc20_receiver | `eda7588a787613a4665aa5e9d84467aa87d5eed8fd080facba67c4b46516071e` |
 | eth_receiver | `a039bb55f1240b7c062673b76b0ccb3421198d416c24492d6c9733f1f33c6918` |
 | erc20_inline_receiver | `3c9116732c98b17e227ccb29deaca07268695018418449fdcf07dea5f3402693` |
-| bridge (RFP-022 LEZ program) | `d1baee079b40709a96803fe9ee7250fca0012b3b3ba17cfaba0dca40b3e35ceb` |
+| bridge (RFP-022 LEZ program) | `4ebafbe65d02010adf0ae9ffe3ec13e8c55b2d28cc10897a8b36fb49ba86b03f` |
 | burn_member (RFP-022 release proof, vault `MEMBERSHIP_IMAGE_ID`) | `905d2b8ca788d62120ce230e219446f772188d7f3e1023f649a391236a1aa449` |
 | spec_selftest (test only) | `36ea178cd30bbc3b2889ec66261e146b7f1656b9eeed1efd01fd547a96e2c952` |
 | sha_selftest (test only) | `071bba8db84ed2a9a19744df07e525b10e0f18be676a059d359427f9d4af7b6f` |
