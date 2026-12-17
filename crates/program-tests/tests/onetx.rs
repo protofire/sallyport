@@ -488,3 +488,44 @@ fn onetx_cycles_by_non_signers() {
         );
     }
 }
+
+/// LEZ testnet run b22-testnet-041, 2026-12-17: the Period(1442) `Update` (tx f9be0053…2366 in
+/// block 21072 at 22:08:35.942 UTC, resent unchanged as 2ad57192…215f in block 21073 at
+/// 22:09:35.943) against the instance state read back from chain. Both txs carry
+/// now_slot 11817629 (22:05:48), whose ±NOW_TOLERANCE_MS window closed at 22:07:48.
+#[test]
+fn testnet_period1442_update_fails_only_on_the_now_window() {
+    let dir = format!("{}/../../fixtures/sepolia", env!("CARGO_MANIFEST_DIR"));
+    let read = |f: &str| std::fs::read(format!("{dir}/{f}")).unwrap();
+    let st: InstanceState = borsh::from_slice(&read("p1442_testnet_instance.bin")).unwrap();
+    let msg: Msg = borsh::from_slice(&read("p1442_testnet_update_msg.bin")).unwrap();
+    let Msg::Update {
+        instance_id: id,
+        update: u,
+        now_slot,
+        ..
+    } = &msg
+    else {
+        panic!("not an Update")
+    };
+    let p = lc_core::prepare_update(&st.cfg.chain, &st.store, u, *now_slot).unwrap();
+    assert!(p.verified.finalized_header.is_none() && p.verified.next_sync_committee.is_some());
+    let mut c = Chain::new();
+    force_instance(&mut c, *id, &st);
+    c.budget = lez_client::update_gas_limit(512 - u.sync_aggregate.participants());
+    assert_eq!(c.budget, 7_837_000);
+    for block_ms in [1_797_545_315_942, 1_797_545_375_943] {
+        c.timestamp_ms = block_ms;
+        assert_eq!(
+            c.send(c.instance(id), vec![], &msg),
+            Err(Fail::Other("Execution outside of the validity window".into()))
+        );
+    }
+    c.timestamp_ms = st.cfg.slot_start_ms(*now_slot) + NOW_TOLERANCE_MS - 1;
+    let cycles = c.send(c.instance(id), vec![], &msg).unwrap();
+    eprintln!("CYCLES testnet Period(1442) committee-learning Update={cycles}");
+    assert_eq!(
+        c.instance_state(id).store.next_sync_committee,
+        p.verified.next_sync_committee
+    );
+}
