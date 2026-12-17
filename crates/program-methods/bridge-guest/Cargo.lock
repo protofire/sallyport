@@ -434,7 +434,6 @@ dependencies = [
  "inclusion",
  "lee_core",
  "risc0-zkvm",
- "sha2",
 ]
 
 [[package]]
