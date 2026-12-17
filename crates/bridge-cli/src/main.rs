@@ -48,7 +48,7 @@ use lee::{AccountId, Actor};
 use serde::{Deserialize, Serialize};
 use wallet::AccountIdentity;
 
-/// LEZ checkout (6aaabe5) with `sequencer_service` and `wallet` built; `B22_LEZ_VENDOR` overrides (default `vendor/lez`).
+/// LEZ checkout (v0.4.1) with `sequencer_service` and `wallet` built; `B22_LEZ_VENDOR` overrides (default `vendor/lez`).
 const VENDOR: &str = "vendor/lez";
 const CONTRACTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/bridge");
 /// `--local` root signers: LOCAL DEV KEYS (public constants, both on this machine). Sepolia uses
@@ -1676,8 +1676,8 @@ async fn new_holder_wallet(home: &Path, name: &str, payer: &str) -> Result<Accou
             "send",
             "--from",
             &format!("Public/{payer}"),
-            "--to-pk",
-            &hex::encode(hd.public_key),
+            "--to-initial-key",
+            &hd.initial_key.to_string(),
             "--amount",
             "100100000000",
         ],
@@ -1771,29 +1771,17 @@ async fn setup_lez(home: &Path, port: u16, init_with: InitWith<'_>) -> Result<Le
     let payer = parse_account(
         &wallet_cli(
             home,
-            &[
-                "account",
-                "import",
-                "public",
-                "--private-key",
-                LEZ_PAYER_KEY,
-            ],
+            &["account", "import", "public", "--secret", LEZ_PAYER_KEY],
         )?,
         "Public/",
     )?;
     wallet_cli(
         home,
-        &[
-            "account",
-            "import",
-            "public",
-            "--private-key",
-            ATTEST_DEPLOY_KEY,
-        ],
+        &["account", "import", "public", "--secret", ATTEST_DEPLOY_KEY],
     )?;
     wallet_cli(
         home,
-        &["account", "import", "public", "--private-key", &bridge_key],
+        &["account", "import", "public", "--secret", &bridge_key],
     )?;
     let freezer = parse_account(&wallet_cli(home, &["account", "new", "public"])?, "Public/")?;
     wallet_cli(
@@ -2156,13 +2144,7 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         rw.join("wallet_config.json"),
     )?;
     let out = Command::new(format!("{}/target/release/wallet", vendor()))
-        .args([
-            "account",
-            "import",
-            "public",
-            "--private-key",
-            LEZ_RELAYER_KEY,
-        ])
+        .args(["account", "import", "public", "--secret", LEZ_RELAYER_KEY])
         .env("LEE_WALLET_HOME_DIR", &rw)
         .env("LEE_WALLET_PASSWORD", "")
         .env("SUPPRESS_VERBOSE_PRINTS", "1")

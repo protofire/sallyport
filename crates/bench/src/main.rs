@@ -71,7 +71,11 @@ impl Walker<'_> {
         let input = ReceiveInput {
             receiver,
             from,
-            is_authorized: auth,
+            grants: if auth {
+                std::collections::BTreeSet::from([receiver])
+            } else {
+                Default::default()
+            },
             pre_state: pre.into(),
             message,
         };

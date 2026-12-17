@@ -3,7 +3,7 @@
 # the nix container:
 #   modules/nix-docker.sh -- "ATTEST=<b58> INSTANCE=0x.. KEY_FILE=<repo path, mode 0600> bash modules/eth_attest_module/lez-headless.sh"
 # LEZ_RPC defaults to http://host.docker.internal:3040 (the host's sequencer, bound on 0.0.0.0).
-# KEY_FILE = operator key (32-byte hex) of a funded LEZ public account; must live under the repo mount.
+# KEY_FILE = operator key (32-byte hex LEZ account secret) of a funded LEZ public account; must live under the repo mount.
 set -euo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 W="$(mktemp -d)"; chmod 700 "$W"  # private: session state lives here

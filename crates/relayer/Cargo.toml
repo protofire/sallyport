@@ -9,7 +9,7 @@ path = "src/main.rs"
 
 [features]
 default = []
-# Real LEZ submitter for `run-relayer` (LEZ v0.4.0-rc1 crates; build with `cargo +1.98.1`).
+# Real LEZ submitter for `run-relayer` (LEZ v0.4.1 crates; build with `cargo +1.98.1`).
 lez = ["dep:lez-client"]
 
 [dependencies]

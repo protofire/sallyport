@@ -49,13 +49,12 @@ Prerequisites (Ubuntu 24.04 packages: `build-essential curl pkg-config libssl-de
 export AR_riscv32im_risc0_zkvm_elf=$HOME/.risc0/toolchains/v2024.1.5-cpp-aarch64-apple-darwin/riscv32im-osx-arm64/bin/riscv32-unknown-elf-ar
 ```
 
-LEZ (needed for the live flows and `b22 e2e --local`; the cargo tests do not need it): a LEZ checkout at `vendor/lez` (commit `6aaabe5`: v0.4.0-rc3 plus the risc0 3.1.0 bump) (ignored by git), with the standalone sequencer and the wallet built.
+LEZ (needed for the live flows and `b22 e2e --local`; the cargo tests do not need it): a LEZ checkout at `vendor/lez` (tag `v0.4.1`, commit `3478211`, risc0 3.1.0) (ignored by git), with the standalone sequencer and the wallet built.
 
 ```
 git init vendor/lez
-git -C vendor/lez fetch --depth 1 https://github.com/logos-blockchain/logos-execution-zone 6aaabe526b5cd4558d8f0506a97dd1b9f456933c   # main 2026-11-13, risc0 3.1.0 (6aaabe5)
+git -C vendor/lez fetch --depth 1 https://github.com/logos-blockchain/logos-execution-zone 347821138182b9daf09b5a8472ef003d959f51b2   # tag v0.4.1
 git -C vendor/lez checkout --detach FETCH_HEAD
-curl -sL https://github.com/logos-blockchain/logos-execution-zone/commit/f55d961.patch | git -C vendor/lez apply   # upstream fix: a fresh standalone sequencer at 6aaabe5 exits with ChannelWithoutBlocks
 (cd vendor/lez && cargo build --release --features standalone -p sequencer_service && cargo build --release -p wallet)
 ```
 
@@ -81,7 +80,7 @@ cargo test -p bridge-core -p bridge                           # formats, golden 
 RISC0_DEV_MODE=1 cargo test -p program-tests --release --no-fail-fast --test bridge -- --nocapture   # bridge program on the LEZ executor (dev mode)
 (cd contracts/bridge && forge test -vv)                       # vault, root verifier
 cargo build --release -p bridge-cli                           # binary b22
-RISC0_DEV_MODE=1 B22_LEZ_VENDOR=<lez 6aaabe5 checkout> ./target/release/b22 e2e --local
+RISC0_DEV_MODE=1 B22_LEZ_VENDOR=<lez v0.4.1 checkout> ./target/release/b22 e2e --local
 ```
 
 `b22 e2e --local` runs anvil, a devnet beacon and a fresh LEZ sequencer end to end with a mock seal. The Sepolia run and the `b22` environment variables are in [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md), "RFP-022 client".
@@ -94,15 +93,15 @@ Every guest is built with risc0's reproducible Docker builder (`risczero/risc0-g
 scripts/image-ids.sh        # = RISC0_USE_DOCKER=1 cargo run -q --release --locked -p program-methods --example image_ids
 ```
 
-Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs depend on the host and checkout path (that is what the tests use). The final runs in `evidence/` use the Docker-built ELFs. The IDs below are for risc0 3.1.0 and LEZ `6aaabe5`, built on an aarch64 Mac on 2026-11-25. The Mac/x86_64 Linux byte-identity check was done for the earlier risc0 3.0.5 IDs and has not been repeated for these. The earlier IDs (attest `dbdf349c…`, bridge `030e554b…`, burn_member `b75588bc…`) apply to the runs in `evidence/` dated before 2026-11-25.
+Without `RISC0_USE_DOCKER=1`, builds use the local rzup toolchain and the IDs depend on the host and checkout path (that is what the tests use). The final runs in `evidence/` use the Docker-built ELFs. The IDs below are for risc0 3.1.0 and LEZ `v0.4.1`, built on an aarch64 Mac on 2026-12-17 (burn_member and the selftests are unchanged by the LEZ move). The Mac/x86_64 Linux byte-identity check was done for the earlier risc0 3.0.5 IDs and has not been repeated for these. The runs in `evidence/` used earlier IDs: those dated 2026-11-25 until the v0.4.1 move the LEZ `6aaabe5` ones (attest `d5bc65bc…`, bridge `fda709a3…`, burn_member `905d2b8c…`), those dated before 2026-11-25 attest `dbdf349c…`, bridge `030e554b…`, burn_member `b75588bc…`.
 
 | guest | ImageID |
 |---|---|
-| attest | `d5bc65bcbe3f9b2a7e5c12fc5c8bd38148a3f5bb8991e9f731377a1cf05c9f06` |
-| erc20_receiver | `7ac5f1bdd2e7688d2f8057ba05ab447652ed4df630b93847ded14cd6b516a669` |
-| eth_receiver | `b31636b43276d983a2ade1de806ddf07be4c9b0e255085451c62b63d73e2b595` |
-| erc20_inline_receiver | `c761e571aee0a897d966417dace61da1585c988e1543fadbd5cdbafc65ebd810` |
-| bridge (RFP-022 LEZ program) | `fda709a30ef31641020ed73d49ab6a66093a20936d6c6b538fa9063691b4149e` |
+| attest | `333890563524ea75c31f073b278fd4aac60da45e49ed4a0ccf7d7f380db7e613` |
+| erc20_receiver | `eda7588a787613a4665aa5e9d84467aa87d5eed8fd080facba67c4b46516071e` |
+| eth_receiver | `a039bb55f1240b7c062673b76b0ccb3421198d416c24492d6c9733f1f33c6918` |
+| erc20_inline_receiver | `3c9116732c98b17e227ccb29deaca07268695018418449fdcf07dea5f3402693` |
+| bridge (RFP-022 LEZ program) | `d1baee079b40709a96803fe9ee7250fca0012b3b3ba17cfaba0dca40b3e35ceb` |
 | burn_member (RFP-022 release proof, vault `MEMBERSHIP_IMAGE_ID`) | `905d2b8ca788d62120ce230e219446f772188d7f3e1023f649a391236a1aa449` |
 | spec_selftest (test only) | `36ea178cd30bbc3b2889ec66261e146b7f1656b9eeed1efd01fd547a96e2c952` |
 | sha_selftest (test only) | `071bba8db84ed2a9a19744df07e525b10e0f18be676a059d359427f9d4af7b6f` |
@@ -118,7 +117,7 @@ No key is stored in the repository or read from an OS secret store. Commands tha
 
 `--local` runs use well-known dev keys (anvil accounts, LEZ standalone genesis keys), which are public test constants.
 
-The `b22` client expects a LEZ checkout at `6aaabe5` with `sequencer_service` and `wallet` built at `vendor/lez`, or at the path in `B22_LEZ_VENDOR`.
+The `b22` client expects a LEZ checkout at `v0.4.1` with `sequencer_service` and `wallet` built at `vendor/lez`, or at the path in `B22_LEZ_VENDOR`.
 
 ## Documents
 

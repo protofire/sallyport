@@ -14,6 +14,7 @@ use lee::privacy_preserving_transaction::circuit::ProgramCatalog;
 use lee::privacy_preserving_transaction::{Message as PpMessage, WitnessSet as PpWitnessSet};
 use lee::program::Program;
 use lee::public_transaction::{Message, WitnessSet};
+use lee::signature::{PublicAccountSecret, Signer};
 use lee::{
     AccountId, Actor, ActorState, BoundaryStep, DummyOutput, MessageBody, MessageWitness,
     PrivacyPreservingTransaction, ProvingInput, PublicAccountEvidence, PublicExecutionContext,
@@ -22,7 +23,9 @@ use lee::{
 };
 use lee_core::account::Account as LeeAccount;
 use lee_core::encryption::{EphemeralSecretKey, ViewingPublicKey};
+use lee_core::execution_state::Authority;
 use lee_core::program::PdaSeed;
+use lee_core::signing_key::KeyType;
 use lee_core::{
     AuthorizationSecretKey, Commitment, NullifierPublicKey, NullifierSecretKey, NullifierWitness,
     PrivateAccountKind, PrivateWitness, RegularKey, WitnessKind, DUMMY_COMMITMENT_HASH,
@@ -48,12 +51,12 @@ fn bridge_id() -> AccountId {
     key_id(host::deploy_key(BRIDGE_ID))
 }
 
-fn key(k: [u8; 32]) -> lee::PrivateKey {
-    lee::PrivateKey::try_new(k).unwrap()
+fn key(k: [u8; 32]) -> PublicAccountSecret {
+    PublicAccountSecret::new(k)
 }
 
 fn key_id(k: [u8; 32]) -> AccountId {
-    AccountId::from(&lee::PublicKey::new_from_private_key(&key(k)))
+    Chain::signer(&key(k))
 }
 
 fn entry() -> TokenEntry {
@@ -184,6 +187,8 @@ impl Holder {
                 },
             },
             address_openings: BTreeSet::new(),
+            // the authorized key grants the holder's bridge actor at the root (LEZ grant model, #1168)
+            signer_programs: BTreeSet::from([bridge_id()]),
         }
     }
 
@@ -349,18 +354,29 @@ impl Fx {
         ev: &[(AccountId, [u8; 32])],
     ) -> Result<u64, Fail> {
         let sk = key(k);
-        let pk = lee::PublicKey::new_from_private_key(&sk);
-        let id = AccountId::from(&pk);
+        let id = Chain::signer(&sk);
         actors.push(to);
         let nonce = self.c.state.get_account_by_id(id).nonce;
-        let mut m = Message::try_new(to, actors.clone(), BTreeMap::from([(id, nonce)]), msg)
-            .map_err(|e| Fail::Other(e.to_string()))?;
+        let authority = |a: &Actor| {
+            if a.account_id == id {
+                Authority::Signer
+            } else {
+                Authority::None
+            }
+        };
+        let mut m = Message::try_new(
+            to,
+            actors.iter().map(|a| (*a, authority(a))),
+            BTreeMap::from([(id, nonce)]),
+            msg,
+        )
+        .map_err(|e| Fail::Other(e.to_string()))?;
         m.admission_evidence = actors
             .iter()
             .filter(|a| self.c.state.get_account_by_id_ref(a.account_id).is_none())
             .filter_map(|a| {
                 if a.account_id == id {
-                    return Some(PublicAccountEvidence::Key(pk.clone()));
+                    return Some(PublicAccountEvidence::Key(lee::signature::initial_key(&sk)));
                 }
                 let known = ev.iter().find(|(p, s)| {
                     *p == a.program_account_id
@@ -375,7 +391,11 @@ impl Fx {
                     })
             })
             .collect();
-        let tx = PublicTransaction::new(m.clone(), WitnessSet::for_message(&m, &[&sk]));
+        let signer = Signer::new(&sk, nonce, KeyType::Schnorr, KeyType::Schnorr);
+        let tx = PublicTransaction::new(
+            m.clone(),
+            WitnessSet::sign(&m, &self.c.state.zone(), &[signer]),
+        );
         self.c.block += 1;
         match ValidatedStateDiff::from_public_transaction_with_cycle_budget(
             &tx,
@@ -469,7 +489,10 @@ impl Fx {
         let input = ProvingInput {
             claims: Vec::new(),
             root,
-            public_context: PublicExecutionContext::new(call.public_actors.clone(), []),
+            public_context: PublicExecutionContext::new(
+                call.public_actors.iter().map(|a| (*a, Authority::None)),
+                [],
+            ),
             private_witnesses: vec![who.witness(&c.state, blind)],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
@@ -517,7 +540,7 @@ impl Fx {
                 .collect(),
             ..PpMessage::from_circuit_output(BTreeMap::new(), out)
         };
-        let ws = PpWitnessSet::for_message(&message, proof, &[]);
+        let ws = PpWitnessSet::sign(&message, proof, &self.c.state.zone(), &[]);
         Ok(PrivacyPreservingTransaction::new(message, ws))
     }
 
@@ -1395,7 +1418,7 @@ fn sha(l: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
 /// windows by chance, across holders as often as within one (checked 2026-11-25); the receipt's
 /// zero knowledge is RISC Zero's guarantee, not something a byte scan can test.
 fn public_bytes(t: &PrivacyPreservingTransaction) -> Vec<u8> {
-    borsh::to_vec(&(&t.message, t.witness_set.signatures_and_public_keys())).unwrap()
+    borsh::to_vec(&(&t.message, t.witness_set.entries())).unwrap()
 }
 
 /// Claim, transfer and burn by one holder share no public byte beyond what any holder's

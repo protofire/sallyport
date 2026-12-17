@@ -276,7 +276,7 @@ fn private_claim_credits_privately_and_leaks_nothing() {
     assert!(fx.balance(&who, DENOM));
     // (b) public footprint
     let actors: std::collections::BTreeSet<_> =
-        tx.message.public_context.actors.iter().copied().collect();
+        tx.message.public_context.actors.keys().copied().collect();
     assert_eq!(actors, fx.actors(fx.root, &nk).into_iter().collect());
     assert_eq!(
         s.changed,
@@ -513,7 +513,7 @@ fn private_claim_cycles() {
     let tx = fx.prove(&Claimant::new(0x47), 2, NKS[2]);
     let public = fx.c.settle_private(&tx).unwrap().public_cycles;
     let mut fx2 = setup();
-    let key = lee::PrivateKey::try_new([0xC1; 32]).unwrap();
+    let key = lee::signature::PublicAccountSecret::new([0xC1; 32]);
     let host = Actor::new(Chain::signer(&key), fx2.c.erc20);
     let mut actors = fx2.actors(fx2.root, &NKS[2]);
     actors[2] = fx2.c.seeded(fx2.c.erc20, pnf(&NKS[2]));
@@ -590,7 +590,7 @@ fn private_claim_cannot_squat_public_pdas() {
 #[test]
 fn private_balance_is_bound_to_vault_config() {
     let mut fx = setup();
-    let key = lee::PrivateKey::try_new([0x61; 32]).unwrap();
+    let key = lee::signature::PublicAccountSecret::new([0x61; 32]);
     let me = Actor::new(Chain::signer(&key), fx.c.erc20);
     let claim = |fx: &mut Fx, tx: u32, nk: [u8; 32]| {
         let mut actors = fx.actors(fx.root, &nk);

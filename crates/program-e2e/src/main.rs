@@ -1,4 +1,4 @@
-//! E2E against a local LEZ v0.4.0-rc1 standalone sequencer (see docs/OPERATOR-GUIDE.md).
+//! E2E against a local LEZ v0.4.1 standalone sequencer (see docs/OPERATOR-GUIDE.md).
 //! usage: program-e2e <payer_account_id>   (wallet env: LEE_WALLET_HOME_DIR, LEE_WALLET_PASSWORD)
 //! Deploys attest (at the ATTEST_DEPLOY_KEY account, which must be imported into the wallet) and
 //! erc20_receiver, then: Init → Update (UpdateBegin → UpdateVerify if K > lez_client::ONE_TX_MAX_NON_SIGNERS or E2E_SPLIT_UPDATE=1) → Attest → InitVault → Claim → replay.
@@ -25,8 +25,11 @@ use borsh::BorshSerialize;
 use common::transaction::LeeTransaction;
 use consumers::{ConsumerMsg, VaultConfig, VaultState};
 use lee::public_transaction::{Message, WitnessSet};
+use lee::signature::Signer;
 use lee::{AccountId, Actor, PublicAccountEvidence, PublicTransaction};
+use lee_core::execution_state::Authority;
 use lee_core::program::PdaSeed;
+use lee_core::signing_key::KeyType;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use program_tests::*;
 use sequencer_service_rpc::RpcClient as _;
@@ -69,8 +72,10 @@ impl E2e {
         actors.push(to);
         let key = self
             .w
-            .get_account_public_signing_key(self.payer)
-            .unwrap()
+            .storage()
+            .key_chain()
+            .pub_account_secret(self.payer)
+            .expect("payer imported into the wallet")
             .clone();
         let nonce = self
             .w
@@ -79,8 +84,13 @@ impl E2e {
             .unwrap()
             .unwrap_or_default()
             .nonce;
-        let mut m =
-            Message::try_new(to, actors, BTreeMap::from([(self.payer, nonce)]), msg).unwrap();
+        let mut m = Message::try_new(
+            to,
+            actors.into_iter().map(|a| (a, Authority::None)),
+            BTreeMap::from([(self.payer, nonce)]),
+            msg,
+        )
+        .unwrap();
         m.admission_evidence = new_pdas
             .iter()
             .map(|(program, seed)| PublicAccountEvidence::Pda {
@@ -94,7 +104,9 @@ impl E2e {
             0,
             wallet::max_fee_for(gas),
         ));
-        let tx = PublicTransaction::new(m.clone(), WitnessSet::for_message(&m, &[&key]));
+        let signer = Signer::new(&key, nonce, KeyType::Schnorr, KeyType::Schnorr);
+        let zone = self.w.zone().await.unwrap();
+        let tx = PublicTransaction::new(m.clone(), WitnessSet::sign(&m, &zone, &[signer]));
         let lee_tx = LeeTransaction::Public(tx);
         let hash = self
             .w
@@ -200,7 +212,7 @@ async fn live(args: &[String]) {
                 log: vec![],
             };
             assert!(
-                e.w.get_account_public_signing_key(attest).is_some(),
+                e.w.get_account_initial_key(attest).is_some(),
                 "import ATTEST_DEPLOY_KEY into the wallet first"
             );
             e.deploy(attest, ATTEST_ELF).await;
@@ -498,7 +510,7 @@ async fn live(args: &[String]) {
                 };
                 let mut states = std::collections::HashMap::new();
                 let mut programs = ProgramCatalog::default();
-                for a in &tx.message().public_context.actors {
+                for a in tx.message().public_context.actors.keys() {
                     let data = w
                         .get_account_view(*a)
                         .await
@@ -898,7 +910,7 @@ async fn private_claim(
         "\nFOOTPRINT tx {hash} (block {block_id}), {} bytes borsh",
         borsh::to_vec(pp).unwrap().len()
     );
-    for a in &m.public_context.actors {
+    for a in m.public_context.actors.keys() {
         println!(
             "  public actor {} (program {})",
             a.account_id, a.program_account_id
@@ -1042,7 +1054,7 @@ async fn main() {
     };
     let attest = attest_program_id();
     assert!(
-        e.w.get_account_public_signing_key(attest).is_some(),
+        e.w.get_account_initial_key(attest).is_some(),
         "import ATTEST_DEPLOY_KEY into the wallet first"
     );
     e.deploy(attest, ATTEST_ELF).await;

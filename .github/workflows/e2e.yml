@@ -15,8 +15,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RISC0_DEV_MODE: "1"
-  LEZ_REV: 6aaabe526b5cd4558d8f0506a97dd1b9f456933c # LEZ dev 2026-11-13: v0.4.0-rc3 + risc0 3.1.0 (GHSA-g6qg-9j8p-7j87)
-  PAYER: 6iArKUXxhUJqS7kCaPNhwMWt3ro71PDyBj7jwAyE2VQV # genesis key A (public dev key)
+  LEZ_REV: 347821138182b9daf09b5a8472ef003d959f51b2 # LEZ tag v0.4.1 (risc0 3.1.0)
+  PAYER: 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain # genesis key A (public dev key; account of PAYER_KEY as a v0.4.1 account secret)
   PAYER_KEY: 10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d
   DEPLOY_KEY: "2121212121212121212121212121212121212121212121212121212121212121" # consumers::ATTEST_DEPLOY_KEY (dev)
   FUNDING_PUBKEY: 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26
@@ -55,7 +55,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: lez-bin
-          key: lez-bin-${{ runner.os }}-${{ env.LEZ_REV }}-f55d961
+          key: lez-bin-${{ runner.os }}-${{ env.LEZ_REV }}
 
       - name: Cache cargo registry and git
         if: steps.lezbin.outputs.cache-hit != 'true'
@@ -74,8 +74,6 @@ jobs:
           git init lez-src
           git -C lez-src fetch --depth 1 https://github.com/logos-blockchain/logos-execution-zone "$LEZ_REV"
           git -C lez-src checkout --detach FETCH_HEAD
-          # upstream f55d961 (standalone mock): a fresh standalone sequencer at 6aaabe5 exits with ChannelWithoutBlocks
-          curl -fsSL https://github.com/logos-blockchain/logos-execution-zone/commit/f55d961.patch | git -C lez-src apply
           cd lez-src
           cargo build --release --features standalone -p sequencer_service
           cargo build --release -p wallet
@@ -101,8 +99,8 @@ jobs:
           B=$PWD/lez-bin
           for _ in $(seq 1 30); do "$B/wallet" check-health && break; sleep 5; done
           "$B/wallet" check-health
-          "$B/wallet" account import public --private-key "$PAYER_KEY"
-          "$B/wallet" account import public --private-key "$DEPLOY_KEY"
+          "$B/wallet" account import public --secret "$PAYER_KEY"
+          "$B/wallet" account import public --secret "$DEPLOY_KEY"
 
       - name: Build program-e2e
         run: cargo build --release -p program-e2e

@@ -1,4 +1,4 @@
-//! LEZ side over the v0.4.0-rc1 wallet (`LEE_WALLET_HOME_DIR`): deploys, signed public txs (config,
+//! LEZ side over the v0.4.1 wallet (`LEE_WALLET_HOME_DIR`): deploys, signed public txs (config,
 //! admin, freeze, attest Init/Update), privacy-preserving root calls on holders' private accounts
 //! (claim, transfer, burn) and the pending-credit receive. Proofs follow `RISC0_DEV_MODE`.
 
@@ -10,8 +10,11 @@ use common::transaction::LeeTransaction;
 use lee::privacy_preserving_transaction::circuit::ProgramCatalog;
 use lee::program::Program;
 use lee::public_transaction::{Message, WitnessSet};
+use lee::signature::Signer;
 use lee::{AccountId, Actor, PublicAccountEvidence, PublicTransaction};
+use lee_core::execution_state::Authority;
 use lee_core::program::PdaSeed;
+use lee_core::signing_key::KeyType;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use sequencer_service_rpc::RpcClient as _;
 use wallet::program_facades::program_loader::ProgramLoader;
@@ -57,7 +60,8 @@ pub struct WalletHolder {
     pub account: AccountId,
     pub keys: crate::Keys,
     pub public: AccountId,
-    pub public_key: [u8; 32],
+    /// The root public account's initial key (how a payer funds it before it has signed).
+    pub initial_key: lee_core::signing_key::SigningKeyState,
     /// How another wallet addresses this holder (sealed async messages, e.g. a bridge `Transfer`).
     pub foreign: AccountIdentity,
 }
@@ -74,14 +78,14 @@ pub fn wallet_holder(kc: &wallet::storage::key_chain::UserKeyChain) -> Result<Wa
         .public_account_ids()
         .find(|(_, c)| c.is_some_and(|c| c.chain().is_empty()))
         .ok_or_else(|| anyhow!("wallet has no root public account"))?;
-    let sk = kc
-        .pub_account_signing_key(public)
-        .ok_or_else(|| anyhow!("no signing key for the root public account"))?;
+    let secret = kc
+        .pub_account_secret(public)
+        .ok_or_else(|| anyhow!("no secret for the root public account"))?;
     Ok(WalletHolder {
         account,
         keys: crate::Keys::from_lez_secret(&k.secret_spending_key.0),
         public,
-        public_key: *lee::PublicKey::new_from_private_key(sk).value(),
+        initial_key: lee::signature::initial_key(secret),
         foreign: AccountIdentity::PrivateForeign {
             npk: k.nullifier_public_key.clone(),
             vpk: k.viewing_public_key.clone(),
@@ -205,7 +209,9 @@ impl Lez {
         actors.push(to);
         let key = self
             .w
-            .get_account_public_signing_key(signer)
+            .storage()
+            .key_chain()
+            .pub_account_secret(signer)
             .ok_or_else(|| anyhow!("no key for {signer} in the wallet"))?
             .clone();
         let nonce = self
@@ -215,8 +221,21 @@ impl Lez {
             .map_err(ef)?
             .unwrap_or_default()
             .nonce;
-        let mut m =
-            Message::try_new(to, actors, BTreeMap::from([(signer, nonce)]), msg).map_err(ef)?;
+        // actors on the signer's account carry its signature (a root call to one is authorized)
+        let authority = |a: &Actor| {
+            if a.account_id == signer {
+                Authority::Signer
+            } else {
+                Authority::None
+            }
+        };
+        let mut m = Message::try_new(
+            to,
+            actors.iter().map(|a| (*a, authority(a))),
+            BTreeMap::from([(signer, nonce)]),
+            msg,
+        )
+        .map_err(ef)?;
         m.admission_evidence = new_pdas
             .iter()
             .map(|(program, seed)| PublicAccountEvidence::Pda {
@@ -232,7 +251,11 @@ impl Lez {
         ));
         let tx = LeeTransaction::Public(PublicTransaction::new(
             m.clone(),
-            WitnessSet::for_message(&m, &[&key]),
+            WitnessSet::sign(
+                &m,
+                &self.w.zone().await.map_err(ef)?,
+                &[Signer::new(&key, nonce, KeyType::Schnorr, KeyType::Schnorr)],
+            ),
         ));
         let hash = self
             .w
@@ -383,9 +406,9 @@ impl Lez {
 
 pub fn public_actors(tx: &LeeTransaction) -> Vec<Actor> {
     match tx {
-        LeeTransaction::Public(p) => p.message.public_context.actors.iter().copied().collect(),
+        LeeTransaction::Public(p) => p.message.public_context.actors.keys().copied().collect(),
         LeeTransaction::PrivacyPreserving(p) => {
-            p.message.public_context.actors.iter().copied().collect()
+            p.message.public_context.actors.keys().copied().collect()
         }
     }
 }
@@ -396,7 +419,5 @@ pub fn bridge_program_id() -> AccountId {
 }
 
 pub fn key_account(k: [u8; 32]) -> AccountId {
-    AccountId::from(&lee::PublicKey::new_from_private_key(
-        &lee::PrivateKey::try_new(k).unwrap(),
-    ))
+    lee::signature::public_account_id(&lee::signature::PublicAccountSecret::new(k))
 }

@@ -133,68 +133,32 @@ mod submit {
     };
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use borsh::BorshSerialize;
-    use k256::schnorr::SigningKey;
+    use lee::public_transaction::{Message, WitnessSet};
+    use lee::signature::{public_account_id, PublicAccountSecret, Signer};
+    use lee::{Authority, FeeDeclaration, PublicAccountEvidence, PublicTransaction};
     use lee_core::account::Nonce;
-    use lee_core::execution_state::PublicExecutionContext;
-    use lee_core::RootCall;
-    use sha2::{Digest as _, Sha256};
+    use lee_core::signing_key::KeyType;
     use std::collections::BTreeMap;
     use std::path::Path;
     use std::time::Duration;
 
-    const MSG_PREFIX: &[u8; 32] = b"/LEE/v0.3/Message/Public/\x00\x00\x00\x00\x00\x00\x00";
-    const ACCOUNT_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Public/\x00\x00\x00\x00\x00";
     const POLL: Duration = Duration::from_secs(1);
     const POLL_MAX: u32 = 300;
 
-    // Byte-for-byte the borsh layout of LEZ 6aaabe5 `lee::public_transaction::Message`
-    // (TransactionMessage<PublicExecution>; PublicExecution's `root` inlined, `fee` after `nonces`) and
-    // `common::LeeTransaction::Public(PublicTransaction)`. Pinned by the test against `lee`.
-    #[derive(BorshSerialize)]
-    struct FeeDeclaration {
-        payer: AccountId,
-        gas_limit: u64,
-        tip: u64,
-        max_fee: u128,
-    }
-    #[derive(BorshSerialize)]
-    #[allow(dead_code)] // `Key` only fixes the borsh tag of `Pda`
-    enum Evidence {
-        Key([u8; 32]),
-        Pda { program: AccountId, seed: PdaSeed },
-    }
-    #[derive(BorshSerialize)]
-    struct Message {
-        public_context: PublicExecutionContext,
-        root: RootCall,
-        nonces: BTreeMap<AccountId, Nonce>,
-        fee: Option<FeeDeclaration>,
-        admission_evidence: Vec<Evidence>,
-    }
+    /// `common::LeeTransaction` without pulling `common` (LEZ node stack): `Public` is variant 0.
+    /// Pinned by `public_tx_matches_lee`.
     #[derive(BorshSerialize)]
     enum LeeTransaction {
-        Public {
-            message: Message,
-            witness_set: Vec<([u8; 64], [u8; 32])>,
-        },
+        Public(PublicTransaction),
     }
 
-    /// Public account id of a signing key (LEE `AccountId::from(&PublicKey)`).
-    fn account_of(key: &SigningKey) -> AccountId {
-        let pk: [u8; 32] = key.verifying_key().to_bytes().into();
-        AccountId::new(
-            Sha256::new()
-                .chain_update(ACCOUNT_PREFIX)
-                .chain_update(pk)
-                .finalize()
-                .into(),
-        )
-    }
-
-    /// Fee-paying public tx from `payer` (signer = payer) declaring `gas`, borsh-encoded as `LeeTransaction`.
+    /// Fee-paying public tx from `payer` (signer = payer, nonce `nonce`, zone `zone`) declaring `gas`,
+    /// borsh-encoded as `LeeTransaction`. Signing is LEZ's own (`WitnessSet::sign`): the key at `nonce`
+    /// signs and rotates to the key at `nonce + 1`.
     #[allow(clippy::too_many_arguments)]
     fn public_tx(
-        key: &SigningKey,
+        secret: &PublicAccountSecret,
+        zone: &[u8; 32],
         gas: u64,
         max_fee: u128,
         nonce: Nonce,
@@ -203,45 +167,50 @@ mod submit {
         evidence: Vec<(AccountId, [u8; 32])>,
         msg: &impl BorshSerialize,
     ) -> Result<Vec<u8>> {
-        let payer = account_of(key);
-        let message = Message {
-            public_context: PublicExecutionContext::new(actors, [payer]),
-            root: RootCall {
-                to,
-                message: borsh::to_vec(msg)?,
-            },
-            fee: Some(FeeDeclaration {
-                payer,
-                gas_limit: gas,
-                tip: 0,
-                max_fee,
-            }),
-            nonces: BTreeMap::from([(payer, nonce)]),
-            admission_evidence: evidence
+        let payer = public_account_id(secret);
+        let message = Message::new(
+            to,
+            borsh::to_vec(msg)?,
+            actors.into_iter().map(|a| (a, Authority::None)),
+            BTreeMap::from([(payer, nonce)]),
+            Some(FeeDeclaration::new(payer, gas, 0, max_fee)),
+            evidence
                 .into_iter()
-                .map(|(program, seed)| Evidence::Pda {
+                .map(|(program, seed)| PublicAccountEvidence::Pda {
                     program,
                     seed: PdaSeed::new(seed),
                 })
                 .collect(),
-        };
-        let hash: [u8; 32] = Sha256::new()
-            .chain_update(MSG_PREFIX)
-            .chain_update(borsh::to_vec(&message)?)
-            .finalize()
-            .into();
-        let sig = key
-            .sign_prehash_with_aux_rand(&hash, &rand::random())
-            .map_err(|e| anyhow!("sign: {e}"))?;
-        let pk: [u8; 32] = key.verifying_key().to_bytes().into();
-        Ok(borsh::to_vec(&LeeTransaction::Public {
-            message,
-            witness_set: vec![(sig.to_bytes(), pk)],
-        })?)
+        );
+        // shortcut: Schnorr is LEZ v0.4.1's only key type; read the stored key type once another exists.
+        let signer = Signer::new(secret, nonce, KeyType::Schnorr, KeyType::Schnorr);
+        let witness_set = WitnessSet::sign(&message, zone, &[signer]);
+        Ok(borsh::to_vec(&LeeTransaction::Public(
+            PublicTransaction::new(message, witness_set),
+        ))?)
     }
 
-    /// Operator key file: 32-byte hex (optional `0x`), owner-only permissions. Never logged.
-    fn load_key(path: &Path) -> Result<SigningKey> {
+    /// `getZoneId`: the zone every signature commits to (hex of 32 bytes).
+    fn zone_id(url: &str) -> Result<[u8; 32]> {
+        let v = rpc(url, "getZoneId", serde_json::json!([]))?;
+        let s = v
+            .as_str()
+            .ok_or_else(|| anyhow!("getZoneId: not a string"))?;
+        let s = s.trim_start_matches("0x");
+        let mut z = [0u8; 32];
+        if s.len() != 64 {
+            bail!("getZoneId: expected 32-byte hex");
+        }
+        for (i, x) in z.iter_mut().enumerate() {
+            *x = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)
+                .map_err(|_| anyhow!("getZoneId: expected 32-byte hex"))?;
+        }
+        Ok(z)
+    }
+
+    /// Operator key file: the payer's 32-byte LEZ `PublicAccountSecret` as hex (optional `0x`; the
+    /// secret its per-nonce signing keys derive from), owner-only permissions. Never logged.
+    fn load_key(path: &Path) -> Result<PublicAccountSecret> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -268,15 +237,14 @@ mod submit {
             *x = u8::from_str_radix(&s[2 * i..2 * i + 2], 16)
                 .map_err(|_| anyhow!("operator key {}: expected 32-byte hex", path.display()))?;
         }
-        SigningKey::from_bytes(&b)
-            .map_err(|_| anyhow!("operator key {}: not a valid secp256k1 key", path.display()))
+        Ok(PublicAccountSecret::new(b))
     }
 
     use super::prefers_single_tx;
 
     pub struct LezClient {
         url: String,
-        key: SigningKey,
+        key: PublicAccountSecret,
         payer: AccountId,
         attest: AccountId,
         instance_id: InstanceId,
@@ -300,7 +268,7 @@ mod submit {
             let key = load_key(key_file)?;
             Ok(Self {
                 url: sequencer_url.into(),
-                payer: account_of(&key),
+                payer: public_account_id(&key),
                 key,
                 attest: account_id(attest)?,
                 instance_id,
@@ -313,12 +281,14 @@ mod submit {
         pub fn new(payer: &str, attest: &str, instance_id: InstanceId) -> Result<Self> {
             let w = wallet::WalletCore::from_env().map_err(|e| anyhow!("wallet: {e}"))?;
             let payer = account_id(payer)?;
-            let k = w
-                .get_account_public_signing_key(payer)
+            let key = w
+                .storage()
+                .key_chain()
+                .pub_account_secret(payer)
+                .cloned()
                 .ok_or_else(|| anyhow!("payer {payer} not in wallet"))?;
-            let key = SigningKey::from_bytes(k.value()).map_err(|_| anyhow!("payer key"))?;
-            if account_of(&key) != payer {
-                bail!("wallet key does not derive payer {payer}");
+            if public_account_id(&key) != payer {
+                bail!("wallet secret does not derive payer {payer}");
             }
             Ok(Self {
                 url: w.client_url().to_string(),
@@ -364,7 +334,8 @@ mod submit {
                 fee("next_base_fee_stor_ceiling")?,
                 self.max_fee_cap,
             );
-            let tx = public_tx(&self.key, gas, max_fee, nonce, to, actors, ev, msg)?;
+            let zone = zone_id(&self.url)?;
+            let tx = public_tx(&self.key, &zone, gas, max_fee, nonce, to, actors, ev, msg)?;
             let hash = rpc(
                 &self.url,
                 "sendTransaction",
@@ -577,11 +548,15 @@ mod submit {
             );
         }
 
-        /// Our encoding decodes as LEZ's own `PublicTransaction` and passes its stateless checks
-        /// (signer = nonce = authorized account, BIP-340 signature over LEZ's message hash).
+        /// Our wire bytes decode as LEZ's own `common::LeeTransaction::Public`, pass its stateless
+        /// checks, and the witness authenticates the payer's key at the tx nonce in the given zone
+        /// (rotating to the key at nonce + 1).
         #[test]
         fn public_tx_matches_lee() {
-            let key = SigningKey::from_bytes(&[7u8; 32]).unwrap();
+            use lee::SignedTransaction as _;
+            let secret = PublicAccountSecret::new([7u8; 32]);
+            let payer = public_account_id(&secret);
+            let zone = [0x5a; 32];
             let attest = AccountId::new([9; 32]);
             let to = pda(attest, [1; 32]);
             let job = pda(attest, [2; 32]);
@@ -590,43 +565,68 @@ mod submit {
                 job_id: 5,
                 witness: Default::default(),
             };
-            let raw = public_tx(
-                &key,
-                1_234_567,
-                max_fee_for(1_234_567, 64, 64),
-                Nonce(4),
-                to,
-                vec![job, to],
-                vec![(attest, [2; 32])],
-                &msg,
-            )
-            .unwrap();
-            assert_eq!(raw[0], 0, "LeeTransaction::Public tag");
-            let tx: lee::PublicTransaction = borsh::from_slice(&raw[1..]).unwrap();
-            assert_eq!(tx.check_stateless().unwrap(), vec![account_of(&key)]);
-            let m = tx.message();
-            let fee = m.fee.unwrap();
-            assert_eq!(
-                (fee.payer, fee.gas_limit, fee.tip, fee.max_fee),
-                (
-                    account_of(&key),
+            for nonce in [Nonce(0), Nonce(4)] {
+                let raw = public_tx(
+                    &secret,
+                    &zone,
                     1_234_567,
-                    0,
-                    2 * (1_234_567 + 100_000) * 64
+                    max_fee_for(1_234_567, 64, 64),
+                    nonce,
+                    to,
+                    vec![job, to],
+                    vec![(attest, [2; 32])],
+                    &msg,
                 )
-            );
-            assert_eq!(m.nonces, BTreeMap::from([(account_of(&key), Nonce(4))]));
-            assert_eq!(m.execution.root.to, to);
-            assert_eq!(m.execution.root.message, borsh::to_vec(&msg).unwrap());
-            assert_eq!(
-                m.admission_evidence,
-                vec![lee::PublicAccountEvidence::Pda {
-                    program: attest,
-                    seed: PdaSeed::new([2; 32])
-                }]
-            );
-            // Re-encoding LEZ's decoded tx gives our bytes back.
-            assert_eq!(borsh::to_vec(&tx).unwrap(), raw[1..]);
+                .unwrap();
+                let common::transaction::LeeTransaction::Public(tx) =
+                    borsh::from_slice(&raw).unwrap()
+                else {
+                    panic!("not LeeTransaction::Public");
+                };
+                assert_eq!(tx.check_stateless().unwrap(), vec![payer]);
+                let m = tx.message();
+                let fee = m.fee.unwrap();
+                assert_eq!(
+                    (fee.payer, fee.gas_limit, fee.tip, fee.max_fee),
+                    (payer, 1_234_567, 0, 2 * (1_234_567 + 100_000) * 64)
+                );
+                assert_eq!(m.nonces, BTreeMap::from([(payer, nonce)]));
+                assert_eq!(m.execution.root.to, to);
+                assert_eq!(m.execution.root.message, borsh::to_vec(&msg).unwrap());
+                assert!(m
+                    .public_context
+                    .actors
+                    .iter()
+                    .all(|(_, a)| *a == Authority::None));
+                assert_eq!(
+                    m.admission_evidence,
+                    vec![PublicAccountEvidence::Pda {
+                        program: attest,
+                        seed: PdaSeed::new([2; 32])
+                    }]
+                );
+                let [entry] = tx.witness_set().entries() else {
+                    panic!("one witness entry")
+                };
+                let mut next_nonce = nonce;
+                next_nonce.public_account_nonce_increment();
+                let current = lee::signature::key_state(&secret, KeyType::Schnorr, nonce);
+                let next = lee::signature::key_state(&secret, KeyType::Schnorr, next_nonce);
+                assert_eq!(entry.next, next);
+                // nonce 0: the entry carries the initial key (which names the payer) before the signature
+                let stored = (nonce != Nonce(0)).then_some(current);
+                let (key, auth) =
+                    lee::signature::current_key(stored, payer, &entry.auth_data).unwrap();
+                assert_eq!(key, current);
+                let signed = tx.message_with_keys(&zone, &[next]);
+                assert_eq!(
+                    lee::signature::authenticate(&key, &signed, auth, &entry.next),
+                    Ok(next)
+                );
+                // another zone's signature does not authenticate
+                let other = tx.message_with_keys(&[0; 32], &[next]);
+                assert!(lee::signature::authenticate(&key, &other, auth, &entry.next).is_err());
+            }
         }
 
         #[cfg(unix)]
@@ -641,8 +641,8 @@ mod submit {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
             let k = load_key(&p).unwrap();
             assert_eq!(
-                account_of(&k),
-                account_of(&SigningKey::from_bytes(&[7u8; 32]).unwrap())
+                public_account_id(&k),
+                public_account_id(&PublicAccountSecret::new([7u8; 32]))
             );
             std::fs::remove_file(&p).unwrap();
         }
@@ -666,7 +666,7 @@ fn hex(b: &[u8]) -> String {
 mod gas_tests {
     use super::*;
 
-    /// LEZ 6aaabe5 admits a tx into a block only if the block's used exec gas plus its declared
+    /// LEZ v0.4.1 admits a tx into a block only if the block's used exec gas plus its declared
     /// `gas_limit` is <= MAX_GAS_EXEC (10M, `sequencer/core/src/lib.rs:139`). A 10M Update limit
     /// means no other tx can share its block. The limit must cover the measured cycles (executor,
     /// `onetx_cycles_by_non_signers`; that test runs every K under exactly this limit) with margin.

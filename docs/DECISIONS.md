@@ -115,7 +115,7 @@ Feature `lez` adds the real submitter. Jobs: `Period(p)` (learn or rotate commit
 `crates/lez-client` holds read and submit code once for the relayer and the Logos module. One payer key per operator process (signers sharing a payer race on the nonce).
 
 ### D-MOD-1: Module submits without the LEZ wallet
-Feature `submit` encodes, BIP-340-signs (k256) and sends the public transaction on `lee_core` alone; `public_tx_matches_lee` catches layout drift. The module reads the operator key from `operatorKeyFile`, refused unless `mode & 077 == 0`. Code: `crates/lez-client/src/lib.rs`. See [MODULE.md](MODULE.md).
+Feature `submit` builds and signs the public transaction with LEZ's own `lee` types (since LEZ v0.4.1: `WitnessSet::sign`, per-nonce rotating keys, zone from `getZoneId`) and sends it over plain JSON-RPC; `public_tx_matches_lee` checks the wire bytes decode as `common::LeeTransaction` and authenticate. The module reads the operator key from `operatorKeyFile`, refused unless `mode & 077 == 0`. Code: `crates/lez-client/src/lib.rs`. See [MODULE.md](MODULE.md).
 
 ### D-MOD-2: EL access through the Logos Ethereum core modules
 Relayer and module reach the execution layer only through `eth_rpc_module`. The transport is untrusted: header hash, ancestry and MPT roots are checked against the BLS-verified header, so a lying provider yields a rejection, not a false fact. Code: `crates/relayer/src/el.rs`.

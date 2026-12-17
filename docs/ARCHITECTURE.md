@@ -6,7 +6,7 @@ Prototype limits. Everything runs on a local LEZ v0.4.0-rc1 standalone sequencer
 
 | Pin | Value | Source |
 |---|---|---|
-| LEZ | commit `6aaabe5` (v0.4.0-rc3 plus the risc0 3.1.0 bump; figures recorded before 2026-11-25 are from v0.4.0-rc1 `1806e87`) | git dependencies, e.g. `crates/program-methods/attest-guest/Cargo.toml` |
+| LEZ | tag `v0.4.1` (commit `3478211`, risc0 3.1.0; figures recorded before 2026-11-25 are from v0.4.0-rc1 `1806e87`, those from 2026-11-25 until the v0.4.1 move from `6aaabe5`) | git dependencies, e.g. `crates/program-methods/attest-guest/Cargo.toml` |
 | zkVM | risc0-zkvm 3.1.0 (GHSA-g6qg-9j8p-7j87 fix), guests built in Docker | `crates/program-methods` |
 | Header and burn trees | sha256 incremental tree, depth 20, capacity 2^20 − 1 leaves | `Frontier`, `crates/attest-program/src/lib.rs` |
 | Ancestry bound | `MAX_ANCESTRY = 448` EL headers | `crates/inclusion/src/lib.rs:101` |
@@ -184,7 +184,7 @@ B_j  = sha256("b022/burn" ‖ rk_j ‖ recipient_j)        Nb = sha256("b022/rnf
 | `MintCheck { cfg_hash, tok, d, fee_mint, root, n }` | private actor → config PDA → token PDA | config hop: bridge sender, config id, global pause (1304), chains `CheckRoot` (1101). Token hop: sender is that config PDA, `mint_open` (1301), denomination (1302), fee (1308), token pause (1304), `supply + d <= supply_cap` (1303). Sends `Spend` | `:75-147` |
 | `Spend { cfg, tok, n }` | token PDA → N PDA | sender is exactly that token PDA (1306); empty, else 1250 | `:148-158` |
 | `Transfer { cfg, tok, amount, to }` | private root call | debits (1305); sealed async `Credit` to `to` | `:159-174` |
-| `Credit { cfg, tok, amount }` | pending message | from this program, received by the owner (1306) | `:175-184` |
+| `Credit { cfg, tok, amount }` | pending message | from this program (1306); since LEZ v0.4.1 an async delivery carries no grant, and a private receiver is updated only by its owner's proof | `:175-184` |
 | `Burn { bridge_cfg, token_entry, d, index, b }` | private root call | debits `d` (1305); sends `RecordBurn` | `:185-219` |
 | `RecordBurn { cfg_hash, tok, d, fee_burn, b, index }` | private actor → config PDA → token PDA | global and token burn pause (1304), denomination, fee, `index == leaves` (1001), not full (1307). Appends `B`, `supply −= d`, sends `WriteLeaf` | `:220-285` |
 | `WriteLeaf { cfg, tok, d, index, b }` | token PDA → leaf PDA | sender is exactly that token PDA (1306); empty | `:286-302` |

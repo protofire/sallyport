@@ -15,12 +15,13 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use inclusion::{Locator, Pred};
 use sha2::{Digest, Sha256};
 
-/// Account id of the deployed attest program: `AccountId::from(&PublicKey(ATTEST_DEPLOY_KEY))`
-/// (program-tests asserts this derivation; e2e deploys the program header at this key's account).
+/// Account id of the deployed attest program: the public account of `ATTEST_DEPLOY_KEY` as a LEZ
+/// v0.4.1 account secret (`public_account_id`, from its nonce-0 key; program-tests asserts this
+/// derivation; e2e deploys the program header at this account).
 /// shortcut: fixed dev key, rebuild consumers with the real deployment address before any real use.
 pub const ATTEST_PROGRAM: [u8; 32] = [
-    53, 5, 143, 163, 220, 65, 131, 0, 238, 139, 161, 237, 74, 225, 222, 38, 226, 76, 39, 25, 142,
-    2, 224, 127, 176, 35, 26, 113, 218, 206, 114, 32,
+    223, 170, 145, 228, 125, 139, 123, 86, 186, 168, 7, 175, 7, 233, 57, 55, 89, 92, 22, 180, 115,
+    80, 139, 181, 241, 216, 103, 124, 167, 171, 150, 227,
 ];
 /// Dev-only deploy key for the attest program header account (public on purpose: the deployed
 /// program is immutable, the key only chooses the address).
@@ -567,6 +568,7 @@ pub mod program {
             to: Actor::new(header, attest),
             message,
             pda_seeds: Default::default(),
+            grants: Default::default(),
         })
     }
 
@@ -650,7 +652,7 @@ pub mod program {
         };
         // The balance lands on the receiver: only its owner may claim into it, else anyone could
         // write a balance onto another actor's empty PDA (a nullifier or vault) and block it.
-        if !input.is_authorized {
+        if !input.is_authorized() {
             fail(MALFORMED);
         }
         let me = input.receiver.program_account_id;

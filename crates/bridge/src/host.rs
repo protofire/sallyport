@@ -121,7 +121,7 @@ pub fn next_index(token_state: &TokenState, d: u128) -> u64 {
 
 /// Deploy key of the bridge program header account, derived from its risc0 image id:
 /// `sha256("b022/deploy-key" ‖ image_id as LE words)`. `bridge_program_id` is the account of
-/// this key (`AccountId::from(&PublicKey::new_from_private_key(key))`, as `ATTEST_DEPLOY_KEY`).
+/// this key as a LEZ account secret (`lee::signature::public_account_id`, as `ATTEST_DEPLOY_KEY`).
 /// Public on purpose, like `consumers::ATTEST_DEPLOY_KEY`: the program is deployed immutable,
 /// the key only fixes the address. shortcut: anyone can derive the key and deploy first at that
 /// address on a shared network; deploy before publishing the image id, or switch to a private

@@ -204,7 +204,8 @@ and re-encodes byte-identically. Feature `wallet` (default; the relayer) only ad
 The module signs with an operator key read from the file named in `operatorKeyFile`, the same
 custody model as the relayer's operator (a local key the operator process holds; one payer per
 process, see D-CLI-1 in [DECISIONS.md](DECISIONS.md)):
-- 32-byte secp256k1 secret as hex (optional `0x`, surrounding whitespace ignored).
+- 32-byte LEZ public account secret as hex (optional `0x`, surrounding whitespace ignored); since LEZ v0.4.1 the
+  per-nonce signing keys and the account id derive from it, so a pre-v0.4.1 key file names a different account.
 - The file must not be group/other accessible (`mode & 077 == 0`, i.e. 0600 or 0400) or the
   submit is refused with `lez_submit` and nothing is sent.
 - Read at every `submit_update`, never stored in settings, never logged or returned; `set_chain_config`

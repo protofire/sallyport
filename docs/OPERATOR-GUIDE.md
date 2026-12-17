@@ -123,7 +123,7 @@ The state file records the jobs this operator submitted (job, tx, time; the last
 sequencer_service setup <home> --config lez/sequencer/service/networks/local.json --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 --create-channel
 RISC0_DEV_MODE=1 sequencer_service start <home> --rpc-listen-address 127.0.0.1:3060
 ```
-Take the wallet config from `lez/wallet/configs/debug/wallet_config.json` and change the port to the sequencer's. Import the payer key with `wallet account import public --private-key <key>`; the keys are the constants `LEZ_PAYER_KEY` and `ATTEST_DEPLOY_KEY` in `crates/bridge-cli/src/main.rs`, public dev keys of the LEZ standalone genesis. With the default 15 s local blocks, deploy takes about 10 minutes.
+Take the wallet config from `lez/wallet/configs/debug/wallet_config.json` and change the port to the sequencer's. Import the payer account secret with `wallet account import public --secret <key>`; the secrets are the constants `LEZ_PAYER_KEY` and `ATTEST_DEPLOY_KEY` in `crates/bridge-cli/src/main.rs`, public dev keys of the LEZ standalone genesis (since LEZ v0.4.1 a key is a 32-byte account secret from which per-nonce signing keys derive, and the account id comes from its nonce-0 key). With the default 15 s local blocks, deploy takes about 10 minutes.
 
 Build `program-e2e` with `cargo +1.98.1 build --release -p program-e2e`; its subcommands include `deploy` (it re-deploys `attest` without checking: against an account that already exists it still prints "deployed" and the sequencer logs a caught loader panic, `header target already deployed`; run it once per fresh chain), `init`, `header`, `root`, `claim`, `private-claim`, `simulate`, `gas` and `image-ids`. `rfp021 run-relayer` advances the instance; the recorded flow with every transaction is in [../evidence/rfp021-final-run.md](../evidence/rfp021-final-run.md). `e2e.yml` is manual only because the Sepolia fixture checkpoint ages out of the weak-subjectivity period (279 epochs): `Init` returns 1105 until the fixture is refreshed.
 
@@ -154,7 +154,7 @@ Freezer duty (key `B22_FREEZER_KEY`): `b22 freezer watch --loop` reports every `
 | Variable | Used by | Default / meaning |
 |---|---|---|
 | `B22_HOME` | every command | `target/b22-<network>`: run home (deployment, cache, wallets, notes) |
-| `B22_LEZ_VENDOR` | `setup`, `e2e`, wallets | LEZ `6aaabe5` checkout with `sequencer_service` and `wallet` built (default: `vendor/lez`) |
+| `B22_LEZ_VENDOR` | `setup`, `e2e`, wallets | LEZ `v0.4.1` checkout with `sequencer_service` and `wallet` built (default: `vendor/lez`) |
 | `B22_LEZ_PORT` | `setup --sepolia` | 3053: LEZ sequencer RPC port (local runs use 3052) |
 | `B22_REUSE_LEZ` | `e2e --local` | `1` keeps the previous run's sequencer, wallet and deploys |
 | `RISC0_DEV_MODE` | all LEZ transactions | `1` for the recorded runs; unset only on the prover host |

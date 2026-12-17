@@ -19,7 +19,7 @@ blst = "0.3.16" # spec_selftest bin only (patched below, as attest-program's)
 borsh = { version = "1", default-features = false, features = ["derive", "std"] } # spec_selftest bin only
 lc-core = { path = "../../lc-core", default-features = false } # spec_selftest bin only
 inclusion = { path = "../../inclusion", features = ["risc0-keccak"] }
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "6aaabe526b5cd4558d8f0506a97dd1b9f456933c" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 risc0-zkvm = { version = "=3.1.0", default-features = false, features = ["std"] }
 
 [patch.crates-io]

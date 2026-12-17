@@ -13,6 +13,7 @@ use lee::privacy_preserving_transaction::circuit::ProgramCatalog;
 use lee::privacy_preserving_transaction::{Message as PpMessage, WitnessSet as PpWitnessSet};
 use lee::program::Program;
 use lee::public_transaction::{Message, WitnessSet};
+use lee::signature::{PublicAccountSecret, Signer};
 use lee::{
     AccountId, Actor, ActorState, PrivacyPreservingTransaction, ProvingInput,
     PublicAccountEvidence, PublicExecutionContext, PublicTransaction, RootCall, SenderPresentation,
@@ -20,7 +21,9 @@ use lee::{
 };
 use lee_core::account::{Account as LeeAccount, Nonce};
 use lee_core::encryption::ViewingPublicKey;
+use lee_core::execution_state::Authority;
 use lee_core::program::PdaSeed;
+use lee_core::signing_key::KeyType;
 use lee_core::{
     AuthorizationSecretKey, Commitment, NullifierPublicKey, NullifierSecretKey, NullifierWitness,
     PrivateWitness, RegularKey, WitnessKind, DUMMY_COMMITMENT_HASH,
@@ -63,8 +66,7 @@ pub fn h20(s: &str) -> [u8; 20] {
 }
 
 pub fn attest_program_id() -> AccountId {
-    let sk = lee::PrivateKey::try_new(consumers::ATTEST_DEPLOY_KEY).unwrap();
-    AccountId::from(&lee::PublicKey::new_from_private_key(&sk))
+    Chain::signer(&PublicAccountSecret::new(consumers::ATTEST_DEPLOY_KEY))
 }
 
 pub fn pda(program: AccountId, seed: [u8; 32]) -> AccountId {
@@ -475,15 +477,16 @@ impl Chain {
         self.send_with(&[], to, actors, msg)
     }
 
-    /// Public account id of a signing key.
-    pub fn signer(key: &lee::PrivateKey) -> AccountId {
-        AccountId::from(&lee::PublicKey::new_from_private_key(key))
+    /// Public account id of an account secret (its nonce-0 key).
+    pub fn signer(key: &PublicAccountSecret) -> AccountId {
+        lee::signature::public_account_id(key)
     }
 
-    /// [`Chain::send`] signed by `key`: its public account is authorized (`ReceiveInput::is_authorized`).
+    /// [`Chain::send`] signed by `key`: actors on its public account are declared `Authority::Signer`,
+    /// so a root call to one is authorized (`ReceiveInput::is_authorized`).
     pub fn send_signed(
         &mut self,
-        key: &lee::PrivateKey,
+        key: &PublicAccountSecret,
         to: Actor,
         actors: Vec<Actor>,
         msg: &impl BorshSerialize,
@@ -493,22 +496,34 @@ impl Chain {
 
     fn send_with(
         &mut self,
-        keys: &[&lee::PrivateKey],
+        keys: &[&PublicAccountSecret],
         to: Actor,
         mut actors: Vec<Actor>,
         msg: &impl BorshSerialize,
     ) -> Result<u64, Fail> {
         actors.push(to);
         actors.dedup();
-        let nonces = keys
+        let nonces: BTreeMap<AccountId, Nonce> = keys
             .iter()
             .map(|k| {
                 let id = Self::signer(k);
                 (id, self.state.get_account_by_id(id).nonce)
             })
             .collect();
-        let mut m = Message::try_new(to, actors.clone(), nonces, msg)
-            .map_err(|e| Fail::Other(e.to_string()))?;
+        let authority = |a: &Actor| {
+            if nonces.contains_key(&a.account_id) {
+                Authority::Signer
+            } else {
+                Authority::None
+            }
+        };
+        let mut m = Message::try_new(
+            to,
+            actors.iter().map(|a| (*a, authority(a))),
+            nonces.clone(),
+            msg,
+        )
+        .map_err(|e| Fail::Other(e.to_string()))?;
         // Evidence for every declared PDA that may not exist yet (programs check the derivation).
         m.admission_evidence = actors
             .iter()
@@ -520,7 +535,21 @@ impl Chain {
                 })
             })
             .collect();
-        let tx = PublicTransaction::new(m.clone(), WitnessSet::for_message(&m, keys));
+        let signers: Vec<Signer> = keys
+            .iter()
+            .map(|k| {
+                Signer::new(
+                    k,
+                    nonces[&Self::signer(k)],
+                    KeyType::Schnorr,
+                    KeyType::Schnorr,
+                )
+            })
+            .collect();
+        let tx = PublicTransaction::new(
+            m.clone(),
+            WitnessSet::sign(&m, &self.state.zone(), &signers),
+        );
         self.block += 1;
         match ValidatedStateDiff::from_public_transaction_with_cycle_budget(
             &tx,
@@ -865,6 +894,8 @@ impl Chain {
                 commitment_root: DUMMY_COMMITMENT_HASH,
             },
             address_openings: BTreeSet::new(),
+            // the authorized key grants the root call's actor, as before LEZ's grant model (#1168)
+            signer_programs: BTreeSet::from([program]),
         };
         let input = ProvingInput {
             claims: Vec::new(),
@@ -872,7 +903,10 @@ impl Chain {
                 to: Actor::new(claimant.id, program),
                 message: borsh::to_vec(msg).unwrap(),
             }),
-            public_context: PublicExecutionContext::new(public_actors, []),
+            public_context: PublicExecutionContext::new(
+                public_actors.iter().map(|a| (*a, Authority::None)),
+                [],
+            ),
             private_witnesses: vec![witness],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
@@ -915,7 +949,7 @@ impl Chain {
                 .collect(),
             ..PpMessage::from_circuit_output(BTreeMap::new(), out)
         };
-        let ws = PpWitnessSet::for_message(&message, proof, &[]);
+        let ws = PpWitnessSet::sign(&message, proof, &self.state.zone(), &[]);
         Ok(PrivacyPreservingTransaction::new(message, ws))
     }
 

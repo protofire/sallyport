@@ -5,6 +5,8 @@
 //! strict and the whole frame must be consumed, so `borsh(input)` is exactly the frame payload
 //! read from the host; committing those bytes followed by `borsh(response)` is the same journal.
 
+use std::collections::BTreeSet;
+
 use lee_core::account::{Actor, ActorState};
 use lee_core::program::{ReceiveInput, Response};
 use risc0_zkvm::guest::env;
@@ -20,19 +22,35 @@ fn skip_vec(raw: &[u8], at: usize) -> usize {
 
 /// Splits a borsh `ReceiveInput` into its fields (with an empty `message`) and the message bytes.
 pub fn split_input(raw: &[u8]) -> (ReceiveInput, &[u8]) {
-    // receiver (64) ‖ from: Option<Actor> ‖ is_authorized: bool ‖ pre_state: Vec ‖ message: Vec
+    // receiver (64) ‖ from: Option<Actor> ‖ grants: BTreeSet<Actor> (u32 n ‖ n × 64) ‖ pre_state: Vec ‖ message: Vec
     let from_len = match raw.get(64) {
         Some(1) => 65,
         _ => 1, // 0, or invalid: rejected by the decode below
     };
-    let msg = skip_vec(raw, 64 + from_len + 1);
+    let grants_at = 64 + from_len;
+    let n_grants = u32::from_le_bytes(
+        raw.get(grants_at..grants_at + 4)
+            .expect(BAD)
+            .try_into()
+            .unwrap(),
+    );
+    let pre_state_at = (n_grants as usize)
+        .checked_mul(64)
+        .and_then(|g| g.checked_add(grants_at + 4))
+        .expect(BAD);
+    let msg = skip_vec(raw, pre_state_at);
     assert_eq!(skip_vec(raw, msg), raw.len(), "{BAD}");
-    let (receiver, from, is_authorized, pre_state): (Actor, Option<Actor>, bool, ActorState) =
-        borsh::from_slice(&raw[..msg]).expect(BAD);
+    #[allow(clippy::type_complexity)]
+    let (receiver, from, grants, pre_state): (
+        Actor,
+        Option<Actor>,
+        BTreeSet<Actor>,
+        ActorState,
+    ) = borsh::from_slice(&raw[..msg]).expect(BAD);
     let input = ReceiveInput {
         receiver,
         from,
-        is_authorized,
+        grants,
         pre_state,
         message: Vec::new(),
     };
@@ -77,4 +95,39 @@ pub fn run(handler: impl FnOnce(&ReceiveInput, &[u8]) -> Response) -> ! {
     borsh::to_writer(&mut &mut bytes[4 + n..total], &r).expect("borsh");
     env::commit_slice(&bytes[..total]);
     env::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lee_core::account::AccountId;
+
+    /// `split_input` gives exactly LEZ's borsh decoding, with and without a sender and grants.
+    #[test]
+    fn split_input_matches_borsh() {
+        let a = |b: u8| Actor::new(AccountId::new([b; 32]), AccountId::new([b ^ 0xff; 32]));
+        for (from, grants) in [
+            (None, BTreeSet::new()),
+            (Some(a(2)), BTreeSet::from([a(1)])),
+            (Some(a(3)), BTreeSet::from([a(1), a(4), a(5)])),
+        ] {
+            let input = ReceiveInput {
+                receiver: a(1),
+                from,
+                grants,
+                pre_state: ActorState::from(vec![7u8; 9]),
+                message: vec![1, 2, 3],
+            };
+            let raw = borsh::to_vec(&input).unwrap();
+            let (got, msg) = split_input(&raw);
+            assert_eq!(msg, [1, 2, 3]);
+            assert_eq!(
+                got,
+                ReceiveInput {
+                    message: Vec::new(),
+                    ..input
+                }
+            );
+        }
+    }
 }

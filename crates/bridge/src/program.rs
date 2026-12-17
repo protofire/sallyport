@@ -162,7 +162,7 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
             amount,
             to,
         } => {
-            if !input.is_authorized || input.from.is_some() {
+            if !input.is_authorized() || input.from.is_some() {
                 fail(ERR_UNAUTHORIZED);
             }
             let mut h = holdings(input);
@@ -173,8 +173,10 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
             ))
         }
         BridgeMsg::Credit { cfg, tok, amount } => {
-            // from this program (a Transfer) and received by the account's owner
-            if !input.from_own_program() || !input.is_authorized {
+            // from this program (a Transfer). Since LEZ v0.4.1 an async delivery carries no grant, so the
+            // receiver's authorization is not checkable here; a credit only adds to `to`'s balance, and a
+            // private `to` can only be updated by its owner's proof.
+            if !input.from_own_program() {
                 fail(ERR_UNAUTHORIZED);
             }
             let mut h = holdings(input);
@@ -189,7 +191,7 @@ pub fn handle(input: &ReceiveInput, message: &[u8]) -> Response {
             index,
             b,
         } => {
-            if !input.is_authorized || input.from.is_some() {
+            if !input.is_authorized() || input.from.is_some() {
                 fail(ERR_UNAUTHORIZED);
             }
             if bridge_cfg.bridge_program_id != *me.value() {
@@ -479,7 +481,7 @@ fn admin(input: &ReceiveInput, me: AccountId, op: Op) -> Response {
         };
     }
     // seat: the role holder's own account, signed, top-level
-    if input.from.is_some() || !input.is_authorized {
+    if input.from.is_some() || !input.is_authorized() {
         fail(ERR_UNAUTHORIZED);
     }
     Response::keep_state().send(SyncMessage::new(Actor::new(cp, me), &op.msg()))
@@ -505,7 +507,7 @@ fn claim(input: &ReceiveInput, me: AccountId, m: BridgeMsg) -> Response {
     else {
         unreachable!()
     };
-    if !input.is_authorized || input.from.is_some() {
+    if !input.is_authorized() || input.from.is_some() {
         fail(ERR_UNAUTHORIZED);
     }
     if c.bridge_program_id != *me.value() {
