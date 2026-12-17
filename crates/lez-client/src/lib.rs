@@ -143,8 +143,10 @@ mod submit {
     use std::time::Duration;
 
     const POLL: Duration = Duration::from_secs(1);
-    /// 25 min: the public LEZ testnet has ~60 s blocks with 6-13 min gaps.
-    const POLL_MAX: u32 = 1500;
+    /// Remote, 25 min: the public LEZ testnet has ~60 s blocks with 6-13 min gaps.
+    const POLL_MAX_REMOTE: u32 = 1500;
+    /// A local sequencer includes within seconds.
+    const POLL_MAX_LOCAL: u32 = 300;
 
     /// `common::LeeTransaction` without pulling `common` (LEZ node stack): `Public` is variant 0.
     /// Pinned by `public_tx_matches_lee`.
@@ -350,9 +352,30 @@ mod submit {
             Ok(hash.as_str().unwrap_or_default().to_string())
         }
 
-        /// Block of `hash` once included; an error after `POLL_MAX` polls (the tx may still land).
+        /// A sequencer on this machine, as opposed to the public testnet.
+        fn is_local(&self) -> bool {
+            ["127.0.0.1", "localhost", "[::1]"]
+                .iter()
+                .any(|h| self.url.contains(&format!("//{h}")))
+        }
+
+        fn poll_max(&self) -> u32 {
+            if self.is_local() {
+                POLL_MAX_LOCAL
+            } else {
+                POLL_MAX_REMOTE
+            }
+        }
+
+        /// How long the operator must not resend a job after a submission: longer than the inclusion wait
+        /// (two sends: 2 x poll_max), so a late-landing Update is seen on chain before any resend.
+        pub fn resubmit_grace_ms(&self) -> u64 {
+            (2 * self.poll_max() as u64 * POLL.as_secs() + 300) * 1000
+        }
+
+        /// Block of `hash` once included; an error after `poll_max()` polls (the tx may still land).
         fn included(&self, hash: &str) -> Result<u64> {
-            for _ in 0..POLL_MAX {
+            for _ in 0..self.poll_max() {
                 // `getTransaction` -> null | [tx, block_id]
                 if let Ok(r) = rpc(&self.url, "getTransaction", serde_json::json!([hash])) {
                     if let Some(block) = r.get(1).and_then(Value::as_u64) {
@@ -363,7 +386,7 @@ mod submit {
             }
             bail!(
                 "tx {hash} not included after {} s",
-                POLL_MAX as u64 * POLL.as_secs()
+                self.poll_max() as u64 * POLL.as_secs()
             )
         }
 

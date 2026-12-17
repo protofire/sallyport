@@ -92,6 +92,14 @@ fn bridge_cfg(salt: u8) -> BridgeConfig {
     }
 }
 
+/// A config that names program Z (not the deployed attest) as its attest program.
+fn bridge_cfg_other_attest() -> BridgeConfig {
+    BridgeConfig {
+        attest_program_id: [0x5A; 32],
+        ..bridge_cfg(0x5A)
+    }
+}
+
 fn word_u(v: u128) -> [u8; 32] {
     let mut w = [0; 32];
     w[16..].copy_from_slice(&v.to_be_bytes());
@@ -123,15 +131,16 @@ fn nk(i: u8) -> [u8; 32] {
 fn deposits() -> Vec<([u8; 32], Tok, Cfg, u128)> {
     let cfg = bc::config_id(&bridge_cfg(0));
     vec![
-        (nk(1), TOK, cfg, D),                           // 0
-        (nk(2), TOK, cfg, D),                           // 1
-        (nk(3), TOK, cfg, D),                           // 2
-        (nk(4), TOK, cfg, D),                           // 3
-        (nk(5), TOK2, cfg, D),                          // 4: wrong token topic / unlisted
+        (nk(1), TOK, cfg, D),                                        // 0
+        (nk(2), TOK, cfg, D),                                        // 1
+        (nk(3), TOK, cfg, D),                                        // 2
+        (nk(4), TOK, cfg, D),                                        // 3
+        (nk(5), TOK2, cfg, D), // 4: wrong token topic / unlisted
         (nk(6), TOK, bc::config_id(&bridge_cfg(1)), D), // 5: look-alike config topic
-        (nk(7), TOK, cfg, D2),                          // 6: denom not registered
-        (nk(8), TOK, cfg, D),                           // 7
-        (nk(9), TOK, cfg, D),                           // 8
+        (nk(7), TOK, cfg, D2), // 6: denom not registered
+        (nk(8), TOK, cfg, D),  // 7
+        (nk(9), TOK, cfg, D),  // 8
+        (nk(10), TOK, bc::config_id(&bridge_cfg_other_attest()), D), // 9: config naming another attest program
     ]
 }
 
@@ -939,6 +948,36 @@ fn claim_unknown_root_is_1101() {
         });
     let before = fx.c.state.clone();
     assert_eq!(fx.c.settle_private(&tx).err(), Some(Fail::Code(1101)));
+    assert!(fx.c.state == before);
+}
+
+/// A config that names another program Z as attest: the deposit and its header are real and the root is
+/// recorded under the real attest program, but the claim's `CheckRoot` goes to Z, so it must fail and write nothing.
+#[test]
+fn claim_under_config_naming_another_attest_fails() {
+    let mut fx = setup();
+    let bz = bridge_cfg_other_attest();
+    let cfgz = bc::config_id(&bz);
+    fx.init_config(&bz).unwrap();
+    // the real attest still records the root of this header
+    let real = fx.c.actor(fx.c.attest, hroot_seed(&A_ID, &fx.root));
+    assert_eq!(fx.c.state_of(real), fx.root.to_vec());
+    (fx.bc, fx.cfg) = (bz, cfgz);
+    fx.admin(
+        ADMIN_KEY,
+        bc::AdminOp::RegisterToken {
+            cfg: cfgz,
+            entry: entry(),
+        },
+    )
+    .unwrap();
+    let mut a = Holder::new(0x4B);
+    let before = fx.c.state.clone();
+    let e = fx.claim(&mut a, 9).err();
+    assert!(
+        matches!(&e, Some(Fail::Other(m)) if m.contains("UndeclaredProgramDependency")),
+        "claim must fail on the undeployed attest Z: {e:?}"
+    );
     assert!(fx.c.state == before);
 }
 

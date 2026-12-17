@@ -16,6 +16,10 @@ impl Chain for LezChain {
         })
     }
 
+    fn grace_ms(&self) -> u64 {
+        self.resubmit_grace_ms()
+    }
+
     fn submit_update(&self, m: UpdateMaterial) -> Result<TxRef> {
         let raw = m.updates.into_iter().next().unwrap_or(m.finality_update);
         self.submit_update_json(&raw).map(TxRef)

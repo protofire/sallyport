@@ -94,7 +94,7 @@ The BLS check uses a final-exponentiation witness (Novakovic-Eagen, ePrint 2024/
 | Chain hard fork not in `ChainConfig` | 1003 / signature failures; new instance needed. |
 | Ethereum non-finality | No new finalised headers; attestations stop being producible (liveness only). |
 | BLS or inclusion code bug | Not covered: no audit yet (S8). |
-| `ATTEST_PROGRAM` constant rebuilt wrong / dev key used | Reference consumers talk to the wrong program (CONSUMER-GUIDE.md). Current constant is a dev key. The bridge takes the attest program id from its vault-pinned `BridgeConfig` instead; a config naming another program is another `cfg`, which the vault does not honour. |
+| `ATTEST_PROGRAM` constant rebuilt wrong / dev key used | Reference consumers talk to the wrong program (CONSUMER-GUIDE.md). Current constant is a dev key. The bridge takes the attest program id from its vault-pinned `BridgeConfig` instead; a config naming another program is another `cfg`, which the vault does not honour. `b22` additionally reads the program header at both account ids (`bridge_program_id`, `attest_program_id`) over `getAccountView` and refuses to run unless the image ids equal this build's `BRIDGE_ID` and `ATTEST_ID` (`Lez::check_images`, on `Ctx::load` and after deploy in `setup`); a client that does not run this check trusts the operator's deployment. |
 | Dev mode | On-chain evidence executes guests without proofs. Real proofs are measured separately (docs/BENCHMARKS.md); a real LEZ privacy proof of a private claim was produced and accepted once in a test. |
 
 ## 8. Bounding consumer exposure

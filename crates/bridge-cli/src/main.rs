@@ -273,6 +273,13 @@ fn wallet_cli_at(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(s)
 }
 
+/// RISC0_DEV_MODE counts as set for any non-empty value except "0" and "false" (risc0 itself reads it loosely).
+fn dev_mode() -> bool {
+    std::env::var("RISC0_DEV_MODE").is_ok_and(|v| {
+        !v.is_empty() && !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false")
+    })
+}
+
 fn set_wallet_env(home: &Path) {
     std::env::set_var("LEE_WALLET_HOME_DIR", home.join("wallet"));
     std::env::set_var("LEE_WALLET_PASSWORD", "");
@@ -316,6 +323,8 @@ impl Ctx {
             AccountId::new(bc.attest_program_id),
             AccountId::new(bc.bridge_program_id),
         )?;
+        // fail closed: the config names two program accounts; their bytecode must be this build's
+        lez.check_images().await?;
         Ok(Self {
             home: home.into(),
             usdt: hx(&st.usdt)?,
@@ -1631,14 +1640,11 @@ fn start_relayer(home: &Path) -> Result<()> {
     )
 }
 
-/// The relayer's LEZ payer (from `relayer.toml`).
+/// The relayer's LEZ payer (`rpayer` of `lez.json`, written by the Sepolia setup).
 fn relayer_payer(home: &Path) -> Result<AccountId> {
-    let t = std::fs::read_to_string(home.join("relayer.toml"))?;
-    let p = t
-        .lines()
-        .find_map(|l| l.strip_prefix("payer = "))
-        .ok_or_else(|| anyhow!("relayer.toml has no payer"))?;
-    p.trim_matches('"').parse().map_err(|e| anyhow!("{e:?}"))
+    let ls: LezSetup = serde_json::from_str(&std::fs::read_to_string(home.join("lez.json"))?)?;
+    ensure!(!ls.rpayer.is_empty(), "lez.json has no rpayer");
+    ls.rpayer.parse().map_err(|e| anyhow!("{e:?}"))
 }
 
 /// `(included, failed)` submissions in the relayer's state file (a failed submit may still have paid).
@@ -1698,6 +1704,9 @@ struct LezSetup {
     /// Deployed program ids (fresh operator accounts; `BridgeConfig` names them).
     attest: String,
     bridge: String,
+    /// RFP-021 relayer payer (Sepolia setup only).
+    #[serde(default)]
+    rpayer: String,
 }
 
 impl LezSetup {
@@ -1845,6 +1854,10 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
         let _ = std::fs::remove_dir_all(home.join(d));
     }
     let remote = matches!(at, LezAt::Remote(_));
+    ensure!(
+        !(remote && dev_mode()),
+        "a remote LEZ needs real proofs: unset RISC0_DEV_MODE"
+    );
     let url = match at {
         LezAt::Remote(u) => u,
         LezAt::Spawn(port) => {
@@ -1885,16 +1898,20 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
     let f = Funding::from_env(remote)?;
     let transfers = 2 * (f.holder + f.shield_fee) + f.freezer + f.relayer;
     set_wallet_env(home);
-    let open = || -> Result<Lez> {
-        Lez::open(
-            payer.parse().map_err(|e| anyhow!("{e:?}"))?,
-            attest.parse().map_err(|e| anyhow!("{e:?}"))?,
-            bridge.parse().map_err(|e| anyhow!("{e:?}"))?,
-        )
+    let mut s = LezSetup {
+        payer: payer.clone(),
+        freezer: freezer.clone(),
+        holders: BTreeMap::new(),
+        lez_from: 0,
+        devnet_genesis_time: 0,
+        instance_id: String::new(),
+        attest,
+        bridge,
+        rpayer: String::new(),
     };
     // a short-lived handle: the wallet CLI below writes the same storage
     let bal = {
-        let l = open()?;
+        let l = s.open()?;
         l.balance(l.payer).await?
     };
     println!("  LEZ payer {payer}: balance {bal}; setup transfers {transfers} (holders 2 x {} + {}, freezer {}, relayer {})", f.holder, f.shield_fee, f.freezer, f.relayer);
@@ -1929,7 +1946,7 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
         holders["B"]
     );
 
-    let mut lez = open()?;
+    let mut lez = s.open()?;
     let lez_from = lez.head().await?;
     let before = lez.balance(lez.payer).await?;
     let (attest_id, bridge_id) = (lez.attest, lez.bridge);
@@ -1938,8 +1955,9 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
     println!(
         "  deployed attest {attest_id} and bridge {bridge_id} (immutable, at fresh operator accounts); BRIDGE_ID image {}; deploy fees {}",
         hex::encode(risc0_zkvm::sha::Digest::from(program_methods::BRIDGE_ID)),
-        before - lez.balance(lez.payer).await?
+        before.saturating_sub(lez.balance(lez.payer).await?)
     );
+    lez.check_images().await?;
 
     let before = lez.balance(lez.payer).await?;
     let (id, genesis_time) = match init_with {
@@ -1975,18 +1993,18 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
     };
     println!(
         "  attest Init fee {}",
-        before - lez.balance(lez.payer).await?
+        before.saturating_sub(lez.balance(lez.payer).await?)
     );
-    let s = LezSetup {
-        payer,
-        freezer,
-        holders,
-        lez_from,
-        devnet_genesis_time: genesis_time,
-        instance_id: hex::encode(id),
-        attest,
-        bridge,
-    };
+    s.holders = holders;
+    s.lez_from = lez_from;
+    s.devnet_genesis_time = genesis_time;
+    s.instance_id = hex::encode(id);
+    bridge_cli::lez::protect(&home.join("wallet"))?;
+    if let Ok(d) = std::fs::read_dir(home.join("wallets")) {
+        for e in d.flatten() {
+            bridge_cli::lez::protect(&e.path())?;
+        }
+    }
     save_json(&home.join("lez.json"), &s)?;
     Ok(s)
 }
@@ -2336,6 +2354,11 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         hx(LEZ_RELAYER_KEY)?
     };
     let rpayer = bridge_cli::lez::import_public(&rw, rkey)?;
+    let ls = LezSetup {
+        rpayer: rpayer.to_string(),
+        ..ls
+    };
+    save_json(&home.join("lez.json"), &ls)?;
     set_wallet_env(home);
     let lez = ls.open()?;
     if remote {
@@ -2460,8 +2483,22 @@ async fn register_on_lez(lez: &Lez, bc: &BridgeConfig, usdt: &Tok) -> Result<Cfg
             2_000_000,
         )
         .await?;
-    ensure!(r.ok, "InitConfig reverted");
-    println!("  InitConfig tx {} block {}", r.hash, r.block);
+    if r.ok {
+        println!("  InitConfig tx {} block {}", r.hash, r.block);
+    } else {
+        // front-run: someone else initialised the same config first; fine only if it is exactly ours
+        let s = lez.pda_state(bridge, config_seed(&cfg)).await?;
+        let same = borsh::from_slice::<ConfigState>(&s)
+            .is_ok_and(|st| st.config == *bc && !st.paused_mint && !st.paused_burn);
+        ensure!(
+            same,
+            "InitConfig reverted and the config PDA does not hold this config"
+        );
+        println!(
+            "  InitConfig tx {} reverted: the config PDA already holds this config",
+            r.hash
+        );
+    }
     for (tok, decimals, d) in [(*usdt, 6u8, D_USDT), (ETH, 18, D_ETH)] {
         let entry = TokenEntry {
             tok,
@@ -2662,7 +2699,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
         "single run: notes/ must be empty (a fresh setup); there is no resume"
     );
     ensure!(
-        !(c.lez_remote() && std::env::var("RISC0_DEV_MODE").is_ok_and(|v| v == "1")),
+        !(c.lez_remote() && dev_mode()),
         "LEZ at {} needs real proofs: unset RISC0_DEV_MODE",
         c.lez_url
     );
@@ -3054,7 +3091,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             "\n== RFP-021 relayer (payer {p}): {} Update submissions recorded ({} failed), total fee {} LEZ (payer balance {b0} -> {b1})",
             n - n0,
             f - f0,
-            b0 - b1
+            b0.saturating_sub(b1)
         );
     }
     println!(

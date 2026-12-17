@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,10 @@ pub struct View {
 pub trait Chain {
     fn view(&self) -> Result<View>;
     fn submit_update(&self, m: UpdateMaterial) -> Result<TxRef>;
+    /// How long a submitted job is not resent (see [`PENDING_GRACE_MS`]); a local chain can be shorter.
+    fn grace_ms(&self) -> u64 {
+        PENDING_GRACE_MS
+    }
 }
 
 /// Beacon-side view: where finality is and how to build material for a job.
@@ -69,10 +73,10 @@ struct State {
 }
 
 const KEEP: usize = 256;
-/// A job we submitted is not re-submitted for this long even if the chain has not yet reflected it:
-/// longer than the client's 25 min inclusion wait, so a timed-out Update that lands late is seen on
+/// A job we submitted is not re-submitted for this long even if the chain has not yet reflected it
+/// (counted from when the submission returned): longer than the client's inclusion wait for two sends, so a timed-out Update that lands late is seen on
 /// chain (`needed` = false) before any resend (each costs ~55M LEZ on the public testnet).
-const PENDING_GRACE_MS: u64 = 1_800_000;
+const PENDING_GRACE_MS: u64 = 3_300_000;
 
 pub struct Operator<C, S> {
     chain: C,
@@ -132,7 +136,7 @@ impl<C: Chain, S: Source> Operator<C, S> {
         self.state
             .submitted
             .iter()
-            .any(|(j, _, at)| j == job && now.saturating_sub(*at) < PENDING_GRACE_MS)
+            .any(|(j, _, at)| j == job && now.saturating_sub(*at) < self.chain.grace_ms())
     }
 
     fn persist(&self) -> Result<()> {
@@ -190,19 +194,25 @@ impl<C: Chain, S: Source> Operator<C, S> {
             self.pending = None;
             return Ok(None);
         }
+        let sent = Instant::now();
         let tx = match self.chain.submit_update(material) {
             Ok(tx) => tx,
             Err(e) => {
                 // An error after sending may have paid for an Update and its MAX_GAS_EXEC retry: record
                 // the job so it is not resent on every backoff tick or after a restart (grace period).
                 self.pending = None;
-                self.record(job, TxRef("failed".into()), now_ms)?;
+                self.record(
+                    job,
+                    TxRef("failed".into()),
+                    now_ms + sent.elapsed().as_millis() as u64,
+                )?;
                 return Err(e);
             }
         };
         tracing::info!(?job, tx = %tx.0, "submitted");
         self.pending = None;
-        self.record(job, tx.clone(), now_ms)?;
+        // stamp after the wait: the inclusion wait can take longer than the grace counted from before the send
+        self.record(job, tx.clone(), now_ms + sent.elapsed().as_millis() as u64)?;
         Ok(Some(tx))
     }
 

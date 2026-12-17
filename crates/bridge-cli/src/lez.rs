@@ -15,7 +15,7 @@ use lee::{AccountId, Actor, PublicAccountEvidence, PublicTransaction};
 use lee_core::execution_state::Authority;
 use lee_core::program::PdaSeed;
 use lee_core::signing_key::KeyType;
-use program_loader_core::MAX_SEGMENT_DATA_LEN;
+use program_loader_core::{LoaderActorState, ProgramHeader, MAX_SEGMENT_DATA_LEN};
 use sequencer_service_rpc::RpcClient as _;
 use wallet::program_facades::program_loader::ProgramLoader;
 use wallet::{AccountIdentity, AccountMention, AsyncDelivery, PendingMessage, WalletCore};
@@ -188,6 +188,33 @@ impl Lez {
             .map_err(ef)?
             .map(|acc| acc.data.actor_state(a.program_account_id).to_vec())
             .unwrap_or_default())
+    }
+
+    /// Image id recorded in the program header deployed at `program` (the loader recomputes it from the
+    /// bytecode at deploy time); `None` if no header is there.
+    pub async fn deployed_image(&self, program: AccountId) -> Result<Option<[u32; 8]>> {
+        let loader = Actor::new(program, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
+        Ok(ProgramHeader::from_loader_actor_state(&self.state(loader).await?).map(|h| h.image_id))
+    }
+
+    /// Fails unless the programs at `attest` and `bridge` carry this build's ATTEST_ID / BRIDGE_ID: a config
+    /// names the program accounts, and the vault pins only that config, so the bytecode behind them is checked here.
+    pub async fn check_images(&self) -> Result<()> {
+        for (name, at, want) in [
+            ("attest", self.attest, program_methods::ATTEST_ID),
+            ("bridge", self.bridge, program_methods::BRIDGE_ID),
+        ] {
+            match self.deployed_image(at).await? {
+                Some(got) if got == want => {}
+                Some(got) => bail!(
+                    "{name} program at {at} has image {}, expected {}",
+                    hex::encode(risc0_zkvm::sha::Digest::from(got)),
+                    hex::encode(risc0_zkvm::sha::Digest::from(want))
+                ),
+                None => bail!("no {name} program header at {at}"),
+            }
+        }
+        Ok(())
     }
 
     pub async fn pda_state(&self, program: AccountId, seed: [u8; 32]) -> Result<Vec<u8>> {
@@ -434,9 +461,23 @@ pub fn import_public(home: &std::path::Path, k: [u8; 32]) -> Result<AccountId> {
         .key_chain_mut()
         .add_imported_public_account(s);
     w.store_persistent_data().map_err(ef)?;
+    protect(home)?;
     Ok(id)
 }
 
 pub fn key_account(k: [u8; 32]) -> AccountId {
     lee::signature::public_account_id(&lee::signature::PublicAccountSecret::new(k))
+}
+
+/// Wallet storage holds account secrets unencrypted: owner-only (0600) file in an owner-only (0700) directory.
+pub fn protect(dir: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |p: &std::path::Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
+    mode(dir, 0o700)?;
+    let st = dir.join("storage.json");
+    if st.exists() {
+        mode(&st, 0o600)?;
+    }
+    Ok(())
 }
