@@ -2365,6 +2365,12 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
         let f = Funding::from_env(true)?;
         let have = lez.balance(rpayer).await?;
         if have < f.relayer {
+            // a public account that holds nothing does not exist yet: the first transfer names its initial key
+            let (to_flag, to) = if have == 0 {
+                ("--to-initial-key", bridge_cli::lez::key_initial_key(rkey))
+            } else {
+                ("--to", format!("Public/{rpayer}"))
+            };
             wallet_cli(
                 home,
                 &[
@@ -2372,8 +2378,8 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
                     "send",
                     "--from",
                     &format!("Public/{}", ls.payer),
-                    "--to",
-                    &format!("Public/{rpayer}"),
+                    to_flag,
+                    &to,
                     "--amount",
                     &(f.relayer - have).to_string(),
                 ],

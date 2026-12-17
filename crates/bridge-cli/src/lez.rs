@@ -465,6 +465,11 @@ pub fn import_public(home: &std::path::Path, k: [u8; 32]) -> Result<AccountId> {
     Ok(id)
 }
 
+/// The initial key a first transfer to a fresh public account must name (`--to-initial-key`).
+pub fn key_initial_key(k: [u8; 32]) -> String {
+    lee::signature::initial_key(&lee::signature::PublicAccountSecret::new(k)).to_string()
+}
+
 pub fn key_account(k: [u8; 32]) -> AccountId {
     lee::signature::public_account_id(&lee::signature::PublicAccountSecret::new(k))
 }
