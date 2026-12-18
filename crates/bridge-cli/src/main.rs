@@ -20,7 +20,7 @@
 //! b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 //! b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 //! b22 freezer cancel <tok> ; b22 freezer watch [--loop]   (queued vault token changes, freezer key)
-//! b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
+//! b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr> [--force]
 //! (prove-release, release and the per-tx leak scans run inside `e2e`; see `Ctx::prove_release`)
 //! ```
 //! Keys are never printed: Sepolia user/freezer/relayer keys from the environment (`B22_USER_KEY`,
@@ -88,6 +88,10 @@ const REMOTE_FUND_HOLDER: u128 = 300_000_000;
 const REMOTE_SHIELD_FEE: u128 = 100_000_000;
 const REMOTE_FUND_FREEZER: u128 = 200_000_000;
 const REMOTE_FUND_RELAYER: u128 = 500_000_000;
+/// One relayer `Update` on the testnet (53-56M, above): a relayer payer below it cannot advance the instance.
+const UPDATE_FEE: u128 = 56_000_000;
+/// Longest the e2e waits on the relayer in one phase.
+const RELAYER_PHASE_MAX: Duration = Duration::from_secs(90 * 60);
 const D_USDT: u128 = 100_000_000;
 const D_ETH: u128 = 10_000_000_000_000_000;
 const ETH: Tok = [0; 20];
@@ -1666,6 +1670,31 @@ fn start_relayer(home: &Path) -> Result<()> {
     )
 }
 
+/// Fails (and stops the relayer) when waiting on it is pointless: it exited, the phase started at
+/// `since` ran past [`RELAYER_PHASE_MAX`], or its payer holds less than one Update fee.
+async fn relayer_progressing(c: &Ctx, home: &Path, since: Instant) -> Result<()> {
+    let r = async {
+        ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+        ensure!(
+            since.elapsed() < RELAYER_PHASE_MAX,
+            "relayer phase still incomplete after {} min; see relayer.log",
+            RELAYER_PHASE_MAX.as_secs() / 60
+        );
+        let p = relayer_payer(home)?;
+        let b = c.lez.balance(p).await?;
+        ensure!(
+            b >= UPDATE_FEE,
+            "relayer payer {p} holds {b} LEZ, less than one Update fee ({UPDATE_FEE}); top it up and rerun"
+        );
+        Ok(())
+    }
+    .await;
+    if r.is_err() {
+        kill_pid(home, "relayer");
+    }
+    r
+}
+
 /// The relayer's LEZ payer (`rpayer` of `lez.json`, written by the Sepolia setup).
 fn relayer_payer(home: &Path) -> Result<AccountId> {
     let ls: LezSetup = serde_json::from_str(&std::fs::read_to_string(home.join("lez.json"))?)?;
@@ -2341,13 +2370,27 @@ async fn setup_local(home: &Path) -> Result<()> {
 /// Sepolia LEZ side (coordinator order): fresh sequencer, attest Init on a real finalized checkpoint,
 /// RFP-021 relayer, bridge deploy, LEZ InitConfig + registration; then `cfg` for the vault that L1's
 /// Deploy.s.sol will create at CREATE(deployer, N+2) (USDT mock at N, verifier at N+1).
-async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
+async fn setup_sepolia(home: &Path, signer2: Option<String>, force: bool) -> Result<()> {
     let rpc = std::env::var("SEPOLIA_RPC")
         .unwrap_or_else(|_| "https://sepolia.gateway.tenderly.co".into());
     let beacon = std::env::var("SEPOLIA_BEACON")
         .unwrap_or_else(|_| "https://lodestar-sepolia.chainsafe.io".into());
     let eth = Eth::new(&rpc).await?;
     ensure!(eth.chain_id == 11_155_111, "not Sepolia");
+    // a remote-LEZ home holds the only keys of funded accounts (freezer, holder wallets): wiping it
+    // strands their balances on the network
+    if lez_url(home).is_ok_and(|u| !u.is_empty() && !lez_client::is_local_url(&u)) {
+        let keys = format!(
+            "operator wallet with the freezer and deploy accounts {0}/wallet, holder wallets {0}/wallets, holder mnemonics {0}/mnemonics",
+            home.display()
+        );
+        ensure!(
+            force,
+            "{} holds a remote-LEZ deployment; its keys: {keys}. Move it away (or recover the balances) and rerun, or pass --force to delete it",
+            home.display()
+        );
+        println!("  --force: deleting a remote-LEZ home; balances left on its accounts are lost ({keys})");
+    }
     kill_pid(home, "relayer");
     let _ = std::fs::remove_dir_all(home);
     std::fs::create_dir_all(home)?;
@@ -2817,7 +2860,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             if lag <= MAX_ATTEST_LAG {
                 break;
             }
-            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+            relayer_progressing(&c, home, t).await?;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
         kill_pid(home, "relayer");
@@ -2881,7 +2924,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             if ok {
                 break;
             }
-            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+            relayer_progressing(&c, home, t).await?;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
         kill_pid(home, "relayer");
@@ -3208,7 +3251,7 @@ b22 gen-signer [--key-file <f>]       new root-signer key on THIS machine; print
 b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 b22 freezer cancel <tok> ; b22 freezer watch [--loop]
-b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
+b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr> [--force]
 Run home: B22_HOME (default target/b22-<network>). Keys come from the environment only; see the
 doc comment of crates/bridge-cli/src/main.rs.
 ";
@@ -3244,7 +3287,12 @@ async fn main() -> Result<()> {
         return setup_local(&home).await;
     }
     if cmd == "setup" {
-        return setup_sepolia(&home, flag(&args, "--signer-2")).await;
+        return setup_sepolia(
+            &home,
+            flag(&args, "--signer-2"),
+            args.iter().any(|a| a == "--force"),
+        )
+        .await;
     }
     if cmd == "fund-sepolia" {
         // after the vault exists: deployer (SEPOLIA_KEY, env only) funds the user and relayer keys
