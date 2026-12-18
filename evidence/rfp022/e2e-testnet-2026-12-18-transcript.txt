@@ -1,0 +1,182 @@
+== TRANSCRIPT HEADER
+   LEZ: https://testnet.lez.logos.co (remote network, not spawned by this run). LEZ private proofs are generated on
+   this machine and verified by the network; every "LEZ prove + tx + inclusion" time includes proving.
+   Ethereum releases: real Groth16 seals proven on local, verified on chain
+   root signers: signer 1 from the environment, signer 2 from its key file, BOTH ON THIS MACHINE; INTERIM CUSTODIAL
+   holders: one LEZ wallet each; b22 keys derived from the wallet mnemonic; single run, no resume
+== cfg 0xef1e3df2a940eb0fd6431415c29182313ba92f1cb27f799e3cbf6049bed4b812 (read from vault 0xef1e774f7ea2187bb8f52a2bc84aad45e05c1052 CONFIG_ID)
+== 0. RFP-021 relayer until the attest instance is live (deposit gate)
+    [221.1 s] attest instance live (RFP-021 relayer, then stopped)
+== 1. A deposits USDT twice (one left unclaimed) and ETH twice
+    [26.9 s] deposit USDT i=0 (Ethereum inclusion)
+  eth deposit A USDT i=0: 0x7db42cbeebe6793ec5c8a290ed45926305dc124381d47584ed59a5b17de5cad6 block 12358964 C=0xd605ae16…e229
+    scan-leaks deposit calldata: clean (100 bytes; absent: nk, holder LEZ account)
+    [22.5 s] deposit USDT i=1 (Ethereum inclusion)
+  eth deposit A USDT i=1: 0x818c55e7a8266eb86b1e7233d0aed50d7c978544262a7baf09e35cebf0d5f033 block 12358966 C=0x22d97704…0e89
+    scan-leaks deposit calldata: clean (100 bytes; absent: nk, holder LEZ account)
+    [10.9 s] deposit ETH i=0 (Ethereum inclusion)
+  eth deposit A ETH i=0: 0x79fc8dc1a3703c1a9c146bbfdcc255b848014035d980e82daaa20f3fdf783751 block 12358967 C=0x92d95b4c…1af4
+    scan-leaks deposit calldata: clean (100 bytes; absent: nk, holder LEZ account)
+    [6.6 s] deposit ETH i=1 (Ethereum inclusion)
+  eth deposit A ETH i=1: 0xa9f15eb569e1502f88e6117f91ba8cd8e8340224c7fda850a8b0f0fda8aee825 block 12358968 C=0x259d327c…ce13
+    scan-leaks deposit calldata: clean (100 bytes; absent: nk, holder LEZ account)
+== 2. Ethereum finality + attest relay
+    [994.6 s] Ethereum finality + attest relay (RFP-021 relayer, then stopped)
+== 3. A claims USDT i=0, ETH i=0 and ETH i=1 privately
+    [527.2 s] claim USDT i=0 (LEZ prove + tx + inclusion)
+  lez claim A USDT i=0: 234acd076242bcbd6817f76bf9edd3b4465e9bd8afc57e556e697b8f5188d35f block 21130 ok (anchor leaf 2, 11 ancestry)
+    scan-leaks claim: clean (237983 bytes; absent: deposit block hash, header PDA, commitment C, nk, holder account, receipt, vault address)
+    [548.6 s] claim ETH i=0 (LEZ prove + tx + inclusion)
+  lez claim A ETH i=0: d5c3a61123358644fe0f4336953efe9061d02c848a6eb874dae5edcb919c813b block 21139 ok (anchor leaf 2, 8 ancestry)
+    scan-leaks claim: clean (237983 bytes; absent: deposit block hash, header PDA, commitment C, nk, holder account, receipt, vault address)
+    [561.2 s] claim ETH i=1 (LEZ prove + tx + inclusion)
+  lez claim A ETH i=1: 9ae2de09c28098585e4e8a34d74ed4a11e138c20bc8ad6dc185b335dceb0f484 block 21148 ok (anchor leaf 2, 7 ancestry)
+    scan-leaks claim: clean (237983 bytes; absent: deposit block hash, header PDA, commitment C, nk, holder account, receipt, vault address)
+== 4. A transfers 100000000 USDT to B's own wallet (send tx + B's receive tx)
+    [440.1 s] transfer A→B send (LEZ prove + tx + inclusion)
+  lez transfer A→B USDT 100000000 (send): 0a4992416ebe297beccb79efea8894b2d55cc27ba81bf7500b8055a6fc6da4ec block 21154 ok
+    scan-leaks transfer send: clean (239008 bytes; absent: sender account, recipient account)
+    [294.7 s] receive B (LEZ prove + tx + inclusion)
+  lez receive B [(0, [239, 30, 61, 242, 169, 64, 235, 15, 214, 67, 20, 21, 194, 145, 130, 49, 59, 169, 47, 28, 178, 127, 121, 158, 60, 191, 96, 73, 190, 212, 184, 18], [119, 162, 230, 24, 246, 10, 128, 165, 158, 87, 82, 82, 102, 191, 56, 249, 165, 237, 12, 56], 100000000)]: b0aa9886231f15974335d87c42e8c60f8840fd4b690a5d31da38767000832339 block 21158 ok
+    scan-leaks transfer receive: clean (237367 bytes; absent: A, B)
+== 5. B burns USDT; both signers sign; root accepted; freezer revokes that fresh root
+    [282.3 s] burn B USDT (LEZ prove + tx + inclusion)
+  lez burn B USDT j=0 leaf 0: 7780608ce5e967dd79a13db119ed867137060a88e392c7a7a20831cb0e7145be block 21163 ok B=0xb5e99b8e…7c96
+    scan-leaks burn: clean (237894 bytes; absent: rk, recipient_j, Nb, holder account)
+    [583.4 s] root signing, both signers (USDT; includes LEZ depth wait)
+    both signers: digest 0xeb06e042…3f1c at lezHeight 21173 (count 1)
+    [11.9 s] acceptBurnRoot USDT (Ethereum inclusion)
+  eth acceptBurnRoot USDT root 0xa3bd05fe…f096 count 1 lezHeight 21173: 0xa6abcfaf0fd7e6a0959765fb64830976e36234ff31a8c90747477e562912e975 block 12359297 gas 151865 lezBlockHash 0x85dde6d0…7087
+  eth revokeRoot USDT 0xa3bd05fe…f096: 0x7f7037ab9e4745d650d42289e4cc8071fef4cd65d3f45d1309e80df7317e7374 block 12359298
+== 6. A burns ETH i=0's unit (no release yet); ETH root accepted
+    [272.9 s] burn A ETH (LEZ prove + tx + inclusion)
+  lez burn A ETH j=0 leaf 0: 69f3d043f34ecdac05ccc8f8a58d5ddc997f8ae1aebbc76e951d3cec7f4aacda block 21178 ok B=0x9a97a645…fdff
+    scan-leaks burn: clean (237894 bytes; absent: rk, recipient_j, Nb, holder account)
+    [1106.7 s] root signing, both signers (ETH; includes LEZ depth wait)
+    both signers: digest 0xd362f901…f210 at lezHeight 21188 (count 1)
+    [11.2 s] acceptBurnRoot ETH (Ethereum inclusion)
+  eth acceptBurnRoot ETH root 0xca1d1536…5f6d count 1 lezHeight 21188: 0x6e6048c3bf010c0b8082b63bf8a15d296c319b36ccb67f80c3cfc04de5e0f712 block 12359405 gas 151661 lezBlockHash 0x5a517d9d…bdc5
+== 7. wipe A's client state AND A's LEZ wallet; recover from A's mnemonic alone
+    wiped: notes/A.json, cache.json, wallets/A/storage.json (+ .nullifiers); kept: deployment.json (public deployment facts), wallets/A/wallet_config.json (RPC endpoint)
+Public tree cleaned up
+Private tree cleaned up
+    restored A's wallet from the mnemonic: holder account DyRUMRcY45fvL5VuQuPxAzT7Qy6fkBm2thm9LcD444rp (same as before)
+  recover A (account DyRUMRcY45fvL5VuQuPxAzT7Qy6fkBm2thm9LcD444rp, vault cfg 0xef1e3df2a940eb0fd6431415c29182313ba92f1cb27f799e3cbf6049bed4b812): pairs scanned 2; unclaimed deposits [("USDT", 1)]; unreleased burns [("ETH", 0, 0)]; claimed 3 released 0; pending credits []; IGNORED credits of other configs []; LEZ holdings ETH 10000000000000000 (cfg 0xef1e3df2)
+    [793.4 s] recovery: wallet restore + chain scan (A)
+== 8. A claims the recovered deposit (from the restored wallet)
+    [347.1 s] claim USDT i=1 (LEZ prove + tx + inclusion)
+  lez claim A USDT i=1: 8f1a7784c74d7e4f70893a887eb104a39cd99f09329a312a2abc576a43b13430 block 21208 ok (anchor leaf 2, 9 ancestry)
+    scan-leaks claim: clean (237983 bytes; absent: deposit block hash, header PDA, commitment C, nk, holder account, receipt, vault address)
+== 9. A burns the recovered USDT → a later USDT root; B releases under it (after the revoked one)
+    [271.7 s] burn A USDT (LEZ prove + tx + inclusion)
+  lez burn A USDT j=1 leaf 1: 563f84a50cac4e84c19c19f0f0ff0a93b843a2d2bc6dcbee6ac6ce6c47def889 block 21212 ok B=0x64d0ab61…d518
+    scan-leaks burn: clean (237894 bytes; absent: rk, recipient_j, Nb, holder account)
+    [1025.5 s] root signing, both signers (USDT; includes LEZ depth wait)
+    both signers: digest 0x4459ee10…5508 at lezHeight 21222 (count 2)
+    [19.0 s] acceptBurnRoot USDT (Ethereum inclusion)
+  eth acceptBurnRoot USDT root 0x92e813d7…f2ae count 2 lezHeight 21222: 0x7624acd5144a77b2f5d3b318fb22a898e3ef2573620b4aed9bbde5656e5219d6 block 12359592 gas 151865 lezBlockHash 0x63f9a9f2…e14d
+    [104.0 s] membership proof + wrap (local)
+    probe release before the delay: reverted, selector 0xe1353c3d = ReleaseTooEarly() expected 0xe1353c3d
+    [493.4 s] release delay
+    [23.1 s] release USDT (Ethereum inclusion)
+  eth release USDT to 0x35b3b7a0f8a66a60dde25780812cb54b47d7018a fee 1000000: 0xe4d05e3e8a0440861d8da11478bd36e257304005d7c80129a9f12a8162006418 block 12359641 gas 743213
+    scan-leaks release (B): clean (1849 bytes; absent: burn commitment B, rk, B's LEZ account, B's sk)
+    B's recipient_0 0x35b3b7a0f8a66a60dde25780812cb54b47d7018a USDT +99000000
+    probe replayed release: reverted, selector 0x63734faa = NullifierSpent() expected 0x63734faa
+    probe release under the revoked root: reverted, selector 0x52053cdb = RootRevoked() expected 0x52053cdb
+== 10. freeze each half and probe it (Ethereum vault deposits/releases, LEZ mint/burn)
+  eth vault setFrozen(deposits=true, releases=false): 0x26086e9fe192eaeb56e226cdd2c31ee35c824d6be76a75a5c9f5b725554e67f0 block 12359642
+    probe deposit while deposits frozen: reverted, selector 0xa8cab3d1 = Frozen() expected 0xa8cab3d1
+  eth vault setFrozen(deposits=false, releases=false): 0x75cac8d70331626b0111bcc35d85b3192ca2c4c5da313047b28813700a869ff8 block 12359643
+    [0.9 s] ETH release delay
+    [103.1 s] membership proof + wrap (local)
+  eth vault setFrozen(deposits=false, releases=true): 0xd55edb5aed22cee0766c9d9edd1dd6ba4ab954c075cb34b653600f8a369378f2 block 12359653
+    probe release while releases frozen: reverted, selector 0xa8cab3d1 = Frozen() expected 0xa8cab3d1
+  eth vault setFrozen(deposits=false, releases=false): 0x97c2f4e0c5ff4438c6899376b598842a85c183cad41e3cf23b35f1a987b158c0 block 12359654
+    [11.9 s] release ETH (Ethereum inclusion)
+  eth release ETH to 0xb1e3e9b613b3ffd7656d32cd28542c89f4fb0884 fee 100000000000000: 0x0826c00dc3445390d503011c67f5f54f0cdaef818c49a7a1fb2aa81566d608a8 block 12359655 gas 691860
+    A's recovered recipient_0 0xb1e3e9b613b3ffd7656d32cd28542c89f4fb0884 ETH 0 → 9900000000000000
+    scan-leaks release (A, ETH): clean (1849 bytes; absent: burn commitment B, rk, A's LEZ account, A's sk)
+  lez LEZ Freeze Global(mint=true, burn=false): e6829b3df6596970b2d9ba62a3ef3d1c74f91b871b525cc6bc0297a8118bcda1 block 21234 ok
+    probe claim while LEZ mint paused: refused, LEZ error code Some(1304) (expected 1304)
+  lez LEZ Freeze Global(mint=false, burn=false): f30b75d68e57d1c6f27a28ccc2deb5e433d1bdb4b393919fcfdaef1c38edc43a block 21237 ok
+    probe same replayed claim, mint unpaused: refused, LEZ error code Some(1250) (expected 1250)
+  lez LEZ Freeze Global(mint=false, burn=true): 28de22585592f1f725a68246f867f9c74b67c2f07181805c51ac974ee66bca87 block 21239 ok
+    probe burn while LEZ burn paused: refused, LEZ error code Some(1304) (expected 1304)
+  lez LEZ Freeze Global(mint=false, burn=false): f55860c723784c8f63e15cf1d296fc293aa7eaf6f6a8f56cfd88aebc5dc2cfc5 block 21240 ok
+
+== transcript: transactions
+| step | chain | tx |
+|---|---|---|
+| deposit A USDT i=0 | eth | 0x7db42cbeebe6793ec5c8a290ed45926305dc124381d47584ed59a5b17de5cad6 block 12358964 C=0xd605ae16…e229 |
+| deposit A USDT i=1 | eth | 0x818c55e7a8266eb86b1e7233d0aed50d7c978544262a7baf09e35cebf0d5f033 block 12358966 C=0x22d97704…0e89 |
+| deposit A ETH i=0 | eth | 0x79fc8dc1a3703c1a9c146bbfdcc255b848014035d980e82daaa20f3fdf783751 block 12358967 C=0x92d95b4c…1af4 |
+| deposit A ETH i=1 | eth | 0xa9f15eb569e1502f88e6117f91ba8cd8e8340224c7fda850a8b0f0fda8aee825 block 12358968 C=0x259d327c…ce13 |
+| claim A USDT i=0 | lez | 234acd076242bcbd6817f76bf9edd3b4465e9bd8afc57e556e697b8f5188d35f block 21130 ok (anchor leaf 2, 11 ancestry) |
+| claim A ETH i=0 | lez | d5c3a61123358644fe0f4336953efe9061d02c848a6eb874dae5edcb919c813b block 21139 ok (anchor leaf 2, 8 ancestry) |
+| claim A ETH i=1 | lez | 9ae2de09c28098585e4e8a34d74ed4a11e138c20bc8ad6dc185b335dceb0f484 block 21148 ok (anchor leaf 2, 7 ancestry) |
+| transfer A→B USDT 100000000 (send) | lez | 0a4992416ebe297beccb79efea8894b2d55cc27ba81bf7500b8055a6fc6da4ec block 21154 ok |
+| receive B [(0, [239, 30, 61, 242, 169, 64, 235, 15, 214, 67, 20, 21, 194, 145, 130, 49, 59, 169, 47, 28, 178, 127, 121, 158, 60, 191, 96, 73, 190, 212, 184, 18], [119, 162, 230, 24, 246, 10, 128, 165, 158, 87, 82, 82, 102, 191, 56, 249, 165, 237, 12, 56], 100000000)] | lez | b0aa9886231f15974335d87c42e8c60f8840fd4b690a5d31da38767000832339 block 21158 ok |
+| burn B USDT j=0 leaf 0 | lez | 7780608ce5e967dd79a13db119ed867137060a88e392c7a7a20831cb0e7145be block 21163 ok B=0xb5e99b8e…7c96 |
+| acceptBurnRoot USDT root 0xa3bd05fe…f096 count 1 lezHeight 21173 | eth | 0xa6abcfaf0fd7e6a0959765fb64830976e36234ff31a8c90747477e562912e975 block 12359297 gas 151865 lezBlockHash 0x85dde6d0…7087 |
+| revokeRoot USDT 0xa3bd05fe…f096 | eth | 0x7f7037ab9e4745d650d42289e4cc8071fef4cd65d3f45d1309e80df7317e7374 block 12359298 |
+| burn A ETH j=0 leaf 0 | lez | 69f3d043f34ecdac05ccc8f8a58d5ddc997f8ae1aebbc76e951d3cec7f4aacda block 21178 ok B=0x9a97a645…fdff |
+| acceptBurnRoot ETH root 0xca1d1536…5f6d count 1 lezHeight 21188 | eth | 0x6e6048c3bf010c0b8082b63bf8a15d296c319b36ccb67f80c3cfc04de5e0f712 block 12359405 gas 151661 lezBlockHash 0x5a517d9d…bdc5 |
+| claim A USDT i=1 | lez | 8f1a7784c74d7e4f70893a887eb104a39cd99f09329a312a2abc576a43b13430 block 21208 ok (anchor leaf 2, 9 ancestry) |
+| burn A USDT j=1 leaf 1 | lez | 563f84a50cac4e84c19c19f0f0ff0a93b843a2d2bc6dcbee6ac6ce6c47def889 block 21212 ok B=0x64d0ab61…d518 |
+| acceptBurnRoot USDT root 0x92e813d7…f2ae count 2 lezHeight 21222 | eth | 0x7624acd5144a77b2f5d3b318fb22a898e3ef2573620b4aed9bbde5656e5219d6 block 12359592 gas 151865 lezBlockHash 0x63f9a9f2…e14d |
+| release USDT to 0x35b3b7a0f8a66a60dde25780812cb54b47d7018a fee 1000000 | eth | 0xe4d05e3e8a0440861d8da11478bd36e257304005d7c80129a9f12a8162006418 block 12359641 gas 743213 |
+| vault setFrozen(deposits=true, releases=false) | eth | 0x26086e9fe192eaeb56e226cdd2c31ee35c824d6be76a75a5c9f5b725554e67f0 block 12359642 |
+| vault setFrozen(deposits=false, releases=false) | eth | 0x75cac8d70331626b0111bcc35d85b3192ca2c4c5da313047b28813700a869ff8 block 12359643 |
+| vault setFrozen(deposits=false, releases=true) | eth | 0xd55edb5aed22cee0766c9d9edd1dd6ba4ab954c075cb34b653600f8a369378f2 block 12359653 |
+| vault setFrozen(deposits=false, releases=false) | eth | 0x97c2f4e0c5ff4438c6899376b598842a85c183cad41e3cf23b35f1a987b158c0 block 12359654 |
+| release ETH to 0xb1e3e9b613b3ffd7656d32cd28542c89f4fb0884 fee 100000000000000 | eth | 0x0826c00dc3445390d503011c67f5f54f0cdaef818c49a7a1fb2aa81566d608a8 block 12359655 gas 691860 |
+| LEZ Freeze Global(mint=true, burn=false) | lez | e6829b3df6596970b2d9ba62a3ef3d1c74f91b871b525cc6bc0297a8118bcda1 block 21234 ok |
+| LEZ Freeze Global(mint=false, burn=false) | lez | f30b75d68e57d1c6f27a28ccc2deb5e433d1bdb4b393919fcfdaef1c38edc43a block 21237 ok |
+| LEZ Freeze Global(mint=false, burn=true) | lez | 28de22585592f1f725a68246f867f9c74b67c2f07181805c51ac974ee66bca87 block 21239 ok |
+| LEZ Freeze Global(mint=false, burn=false) | lez | f55860c723784c8f63e15cf1d296fc293aa7eaf6f6a8f56cfd88aebc5dc2cfc5 block 21240 ok |
+
+== latency table (LEZ rows: real proofs, proving included)
+| step | seconds |
+|---|---:|
+| attest instance live (RFP-021 relayer, then stopped) | 221.1 |
+| deposit USDT i=0 (Ethereum inclusion) | 26.9 |
+| deposit USDT i=1 (Ethereum inclusion) | 22.5 |
+| deposit ETH i=0 (Ethereum inclusion) | 10.9 |
+| deposit ETH i=1 (Ethereum inclusion) | 6.6 |
+| Ethereum finality + attest relay (RFP-021 relayer, then stopped) | 994.6 |
+| claim USDT i=0 (LEZ prove + tx + inclusion) | 527.2 |
+| claim ETH i=0 (LEZ prove + tx + inclusion) | 548.6 |
+| claim ETH i=1 (LEZ prove + tx + inclusion) | 561.2 |
+| transfer A→B send (LEZ prove + tx + inclusion) | 440.1 |
+| receive B (LEZ prove + tx + inclusion) | 294.7 |
+| burn B USDT (LEZ prove + tx + inclusion) | 282.3 |
+| root signing, both signers (USDT; includes LEZ depth wait) | 583.4 |
+| acceptBurnRoot USDT (Ethereum inclusion) | 11.9 |
+| burn A ETH (LEZ prove + tx + inclusion) | 272.9 |
+| root signing, both signers (ETH; includes LEZ depth wait) | 1106.7 |
+| acceptBurnRoot ETH (Ethereum inclusion) | 11.2 |
+| recovery: wallet restore + chain scan (A) | 793.4 |
+| claim USDT i=1 (LEZ prove + tx + inclusion) | 347.1 |
+| burn A USDT (LEZ prove + tx + inclusion) | 271.7 |
+| root signing, both signers (USDT; includes LEZ depth wait) | 1025.5 |
+| acceptBurnRoot USDT (Ethereum inclusion) | 19.0 |
+| membership proof + wrap (local) | 104.0 |
+| release delay D | 492.9 |
+| release USDT (Ethereum inclusion) | 23.1 |
+| membership proof + wrap (local) | 103.1 |
+| release ETH (Ethereum inclusion) | 11.9 |
+
+== LEZ spend in this e2e (native units; setup costs are in the setup lines)
+| role | account | start | end | spent |
+|---|---|---:|---:|---:|
+| payer (admin) | 9fSa7b49dA8zfcwY6xzn9q96bCRaGfNuMYWpr8d5Kf39 | 679401105 | 679401105 | 0 |
+| freezer | CW4vHMNVKFQsvkcXXtxD4QGN2zjEN4MzMwkLxQMzBidX | 200000000 | 198886744 | 1113256 |
+| A public root | 3UYJcXwZiaTq4eD4dcDyjmTEraAYtApSHo4J2WifaWHU | 94836336 | 94836336 | 0 |
+| A private (fees) | DyRUMRcY45fvL5VuQuPxAzT7Qy6fkBm2thm9LcD444rp | 300000000 | 255029571 | 44970429 |
+| B public root | 26tWthhqQdPZ9D21mLVmAp1DzNBkZ9vbGr7hZu7cUyUD | 94836336 | 94836336 | 0 |
+| B private (fees) | 2mJSaav42jfTLTJvsdgwUNsUWkK6PQH94iVYecf7PuMm | 300000000 | 284761407 | 15238593 |
+
+== RFP-021 relayer (payer E5JUdZb5AGNVUWByLjtZSsYss2nXcjuE6z4LT6Qdegra): 3 Update submissions recorded (0 failed), total fee 178977519 LEZ (payer balance 346793648 -> 167816129)
+
+b22 e2e --sepolia: PASS in 9775 s (one run, no resume)
