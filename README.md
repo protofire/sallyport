@@ -140,7 +140,7 @@ The `b22` client expects a LEZ checkout at `v0.4.1` with `sequencer_service` and
 
 ## Source history
 
-This repository is a single squashed commit. Commit hashes cited in the documents and evidence (for example `c380d4b`, `82bb54d`, `022bb8b`) refer to the development history, which is not included. The tree corresponds to development commit `151205b`, which contains `c380d4b` (the final RFP-021 live run) and the final RFP-022 Sepolia redeploy (`a8b8157`). The generator of the adversarial vectors is not included; the vectors are.
+The first commit (`9c4fc0b`, 2026-11-17) squashes the development history, which is not included; later commits are kept as made. Commit hashes cited for work before that commit (for example `c380d4b`, `82bb54d`, `022bb8b`) refer to that development history; later ones (for example `e0eff31`, `15ff6f1`) are in this repository. The first commit's tree corresponds to development commit `151205b`, which contains `c380d4b` (the final RFP-021 live run) and the final RFP-022 Sepolia redeploy (`a8b8157`). The generator of the adversarial vectors is not included; the vectors are.
 
 ## Licence
 

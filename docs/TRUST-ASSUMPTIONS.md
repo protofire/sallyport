@@ -1,6 +1,6 @@
 # Trust assumptions
 
-Scope: what a consumer of this attestation primitive relies on. Covers RFP Supportability #6, Verification Security #4 and #5. Status: dev-mode prototype run on a local LEZ v0.4.0-rc1 sequencer against live Sepolia ([evidence/rfp021-final-run.md](../evidence/rfp021-final-run.md)); nothing here describes a deployed system. Items marked "not yet" are not implemented.
+Scope: what a consumer of this attestation primitive relies on. Covers RFP Supportability #6, Verification Security #4 and #5. Status: prototype. The RFP-021 runs used a local LEZ v0.4.0-rc1 sequencer in dev mode against live Sepolia ([evidence/rfp021-final-run.md](../evidence/rfp021-final-run.md)). On 2026-12-18 the attest program and the RFP-022 bridge ran once end to end on the public Logos testnet (LEZ v0.4.1) with real proofs for private transactions and the interim custodial release path ([evidence/rfp022-testnet-2026-12-18.md](../evidence/rfp022-testnet-2026-12-18.md)); that is a test deployment, not a maintained system. Items marked "not yet" are not implemented.
 
 ## 1. The trust model in one paragraph
 

@@ -1,7 +1,7 @@
 //! LEZ v0.4 client for the RFP-021 attest program: reads an instance and submits
 //! atomic Update (K <= ONE_TX_MAX_NON_SIGNERS) or UpdateBegin + UpdateVerify. Used by `relayer` (feature `lez`) and `eth_attest_module`.
 //! `read_instance` needs only JSON-RPC. `LezClient` (feature `submit`) builds, signs and sends
-//! public transactions on `lee_core` alone; feature `wallet` adds `LezClient::new` (key from the LEZ wallet).
+//! public transactions on `lee` (LEZ public-tx types and signing, no prover); feature `wallet` adds `LezClient::new` (key from the LEZ wallet).
 use anyhow::{anyhow, bail, Context, Result};
 use attest_program::instance_seed;
 pub use attest_program::{InstanceId, InstanceState};

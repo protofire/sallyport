@@ -184,20 +184,21 @@ were refused by the pre-check and try 8 applied Finality(11,545,216), tx `fce070
 ([evidence/rfp021-final-run.md](../evidence/rfp021-final-run.md), section 1, "Logos module submit path"). Its raw module transcript is not committed.
 
 ### Submit path
-`crates/lez-client` feature `submit` builds the LEZ public transaction itself on `lee_core` types:
-borsh layout of `lee::public_transaction::Message` (public context, root call, `FeeDeclaration`
-{payer, gas = `update_gas_limit(K)` (7.4M + 11.5k·K, measured cycles + ~5%; 10M on the K > 170 fallback), tip 0,
-max_fee = `max_fee_for(gas, …)` from the sequencer's `getFeeState` next-block ceilings, doubled}, payer nonce, PDA admission evidence), BIP-340
-signature over `sha256("/LEE/v0.3/Message/Public/"‖borsh)` with k256, `LeeTransaction::Public` (tag 0),
+`crates/lez-client` feature `submit` builds and signs the LEZ public transaction with LEZ's own `lee` crate
+(the state-machine types, no prover): `lee::public_transaction::Message` (root call, public actors, payer nonce, PDA
+admission evidence, `FeeDeclaration` {payer, gas = `update_gas_limit(K)` (7.4M + 11.5k·K, measured cycles + ~5%; 10M
+on the K > 170 fallback), tip 0, max_fee = `max_fee_for(gas, …)` from the sequencer's `getFeeState` next-block
+ceilings, doubled, capped at `max_fee_cap`}), signed by `WitnessSet::sign` for the zone from `getZoneId` (the payer's
+key at the tx nonce signs and rotates to the key at nonce + 1), borsh-encoded as `LeeTransaction::Public` (tag 0),
 base64 `sendTransaction`, `getTransaction` polled (1 s, 1500 s cap, for the public testnet's block gaps) for the block; on a timeout the client reads the expected state back and never resends. Revert check: the
 client sends one atomic `Update` (D-UPD-3) and confirms it by reading back the expected HeaderRecord, or the stored
 `next_sync_committee` for a committee-learning update that does not advance finality (a reverted tx changes no state);
 on the `UpdateBegin`/`UpdateVerify` fallback above K=170 the job PDA is non-empty after Begin and empty after Verify. No
-block decoding (`common::Block`) is needed. No `lee`, `common`,
-`wallet` or `sequencer_service_rpc` in the module's dependency tree (`cargo tree` checked), so no
-rocksdb / rapidsnark / circuit natives. `lee` stays a dev-dependency only: `public_tx_matches_lee`
-decodes our bytes as `lee::PublicTransaction`, runs its `check_stateless` (signer, nonce, signature)
-and re-encodes byte-identically. Feature `wallet` (default; the relayer) only adds
+block decoding (`common::Block`) is needed. `lee` and `lee_core` are runtime dependencies; `common`, `wallet` and
+`sequencer_service_rpc` are not in the module's dependency tree (`cargo tree -p lez-client --no-default-features
+--features submit`, checked 2026-12-18), so no rocksdb / rapidsnark / circuit natives. `common` is a dev-dependency only:
+`public_tx_matches_lee` decodes our bytes as `common::LeeTransaction::Public`, runs its `check_stateless` and checks
+that the witness authenticates the payer's key in the given zone and not in another. Feature `wallet` (default; the relayer) only adds
 `LezClient::new` (key + URL from the LEZ wallet); signing and sending are the same code.
 
 ### Operator key

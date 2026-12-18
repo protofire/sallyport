@@ -2,7 +2,7 @@
 
 This document describes what is built in this repository for both grant requests. Code wins over this text; claims cite source files, tests or evidence. A designed item that is not implemented is marked NOT BUILT once; [../proposal/COVERAGE.md](../proposal/COVERAGE.md) maps each RFP requirement to its status and milestone.
 
-Prototype limits. Everything runs on a local LEZ v0.4.1 standalone sequencer in RISC0 dev mode: guests are executed, no private proof is verified. The public LEZ testnet runs v0.3.x, so nothing is deployed there. Ethereum is live Sepolia. Real proving is measured separately ([BENCHMARKS.md](BENCHMARKS.md)). The code is not audited and is not for real funds.
+Prototype limits. Most runs use a local LEZ standalone sequencer in RISC0 dev mode: guests are executed, no private proof is verified. On 2026-12-18 the RFP-022 flow, with its attest instance, ran once end to end on the public Logos testnet (LEZ v0.4.1): private LEZ transactions carried real proofs and the Ethereum releases real Groth16 seals ([../evidence/rfp022-testnet-2026-12-18.md](../evidence/rfp022-testnet-2026-12-18.md)). That is a test deployment, not a maintained one, and its release path is the interim custodial 2-of-2 root signers. Ethereum is live Sepolia. Real proving is measured separately ([BENCHMARKS.md](BENCHMARKS.md)). The code is not audited and is not for real funds.
 
 | Pin | Value | Source |
 |---|---|---|

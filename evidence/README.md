@@ -2,7 +2,7 @@
 
 Transcript banner lines that pointed at the run document were updated to its current path, `evidence/rfp022-sepolia.md` §5; nothing else in the transcripts was changed.
 
-Runs dated before 2026-11-25 used risc0 3.0.5 and the Docker-built ImageIDs attest `dbdf349c…fd80`, bridge `030e554b…878c`, burn_member `b75588bc…5821` on a local LEZ v0.4.0-rc1 sequencer (`1806e87`) against live Sepolia. The 2026-11-25 run uses risc0 3.1.0, LEZ `6aaabe5` and the IDs now in the repository README (bridge `fda709a3…149e`, burn_member `905d2b8c…a449`). Commit hashes cited in the files refer to the development history. Local paths and host names are normalised (`<repo>`, `prover-host`, signer host 2).
+Runs dated before 2026-11-25 used risc0 3.0.5 and the Docker-built ImageIDs attest `dbdf349c…fd80`, bridge `030e554b…878c`, burn_member `b75588bc…5821` on a local LEZ v0.4.0-rc1 sequencer (`1806e87`) against live Sepolia. The 2026-11-25 run uses risc0 3.1.0, LEZ `6aaabe5` and bridge `fda709a3…149e` (since replaced), burn_member `905d2b8c…a449`. The 2026-12-18 testnet run lists its IDs in rfp022-testnet-2026-12-18.md; the README table holds the IDs of the current code. Commit hashes cited in the files that are not in this repository's history refer to the development history (README, "Source history"). Local paths and host names are normalised (`<repo>`, `prover-host`, signer host 2).
 
 | File | Shows | Produced by | Proofs |
 |---|---|---|---|
