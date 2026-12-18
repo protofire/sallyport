@@ -20,7 +20,7 @@
 //! b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 //! b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 //! b22 freezer cancel <tok> ; b22 freezer watch [--loop]   (queued vault token changes, freezer key)
-//! b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
+//! b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr> [--force]
 //! (prove-release, release and the per-tx leak scans run inside `e2e`; see `Ctx::prove_release`)
 //! ```
 //! Keys are never printed: Sepolia user/freezer/relayer keys from the environment (`B22_USER_KEY`,
@@ -88,6 +88,10 @@ const REMOTE_FUND_HOLDER: u128 = 300_000_000;
 const REMOTE_SHIELD_FEE: u128 = 100_000_000;
 const REMOTE_FUND_FREEZER: u128 = 200_000_000;
 const REMOTE_FUND_RELAYER: u128 = 500_000_000;
+/// One relayer `Update` on the testnet (53-56M, above): a relayer payer below it cannot advance the instance.
+const UPDATE_FEE: u128 = 56_000_000;
+/// Longest the e2e waits on the relayer in one phase.
+const RELAYER_PHASE_MAX: Duration = Duration::from_secs(90 * 60);
 const D_USDT: u128 = 100_000_000;
 const D_ETH: u128 = 10_000_000_000_000_000;
 const ETH: Tok = [0; 20];
@@ -346,7 +350,7 @@ impl Ctx {
 
     /// A LEZ this run did not spawn (the public testnet): real proofs, no dev mode.
     fn lez_remote(&self) -> bool {
-        !self.lez_url.starts_with("http://127.0.0.1")
+        !lez_client::is_local_url(&self.lez_url)
     }
 
     fn lez_step(&self) -> &'static str {
@@ -655,7 +659,7 @@ impl Ctx {
             update: u,
             non_signers: hints,
             witness: wit,
-            now_slot: now,
+            now_slot: lez_client::tx_now_slot(self.st.devnet_genesis_time),
         };
         let r = self
             .lez
@@ -1607,10 +1611,32 @@ fn spawn(home: &Path, name: &str, cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
+/// SIGTERM, then up to 10 s for a clean exit, then SIGKILL; returns once the process is gone. A
+/// relayer inside a submit can run for many minutes and would later write `relayer-state.json` into a
+/// restarted run or a re-setup's new home.
 fn kill_pid(home: &Path, name: &str) {
-    if let Ok(p) = std::fs::read_to_string(home.join(format!("{name}.pid"))) {
-        let _ = Command::new("kill").arg(p.trim()).status();
+    let Ok(p) = std::fs::read_to_string(home.join(format!("{name}.pid"))) else {
+        return;
+    };
+    let gone = |polls: u32| {
+        (0..polls).any(|_| {
+            let dead = !alive(home, name);
+            if !dead {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            dead
+        })
+    };
+    let _ = Command::new("kill").arg(p.trim()).status();
+    if gone(100) {
+        return;
     }
+    eprintln!(
+        "  {name} (pid {}) did not exit on SIGTERM within 10 s; SIGKILL",
+        p.trim()
+    );
+    let _ = Command::new("kill").args(["-9", p.trim()]).status();
+    gone(50);
 }
 
 fn alive(home: &Path, name: &str) -> bool {
@@ -1642,6 +1668,31 @@ fn start_relayer(home: &Path) -> Result<()> {
             .env("LEE_WALLET_PASSWORD", "")
             .env("SUPPRESS_VERBOSE_PRINTS", "1"),
     )
+}
+
+/// Fails (and stops the relayer) when waiting on it is pointless: it exited, the phase started at
+/// `since` ran past [`RELAYER_PHASE_MAX`], or its payer holds less than one Update fee.
+async fn relayer_progressing(c: &Ctx, home: &Path, since: Instant) -> Result<()> {
+    let r = async {
+        ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+        ensure!(
+            since.elapsed() < RELAYER_PHASE_MAX,
+            "relayer phase still incomplete after {} min; see relayer.log",
+            RELAYER_PHASE_MAX.as_secs() / 60
+        );
+        let p = relayer_payer(home)?;
+        let b = c.lez.balance(p).await?;
+        ensure!(
+            b >= UPDATE_FEE,
+            "relayer payer {p} holds {b} LEZ, less than one Update fee ({UPDATE_FEE}); top it up and rerun"
+        );
+        Ok(())
+    }
+    .await;
+    if r.is_err() {
+        kill_pid(home, "relayer");
+    }
+    r
 }
 
 /// The relayer's LEZ payer (`rpayer` of `lez.json`, written by the Sepolia setup).
@@ -1973,7 +2024,14 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
             let dn = beacon::Devnet::new(eth.chain_id, genesis_time, &DEVNET_KEY);
             let ebh = b32(&unhex(&eth.block("latest").await?["hash"])?)?;
             let (root, bootstrap) = dn.bootstrap(100, ebh);
-            let r = attest_init(&lez, &dn.cfg, root, bootstrap, dn.now_slot()).await?;
+            let r = attest_init(
+                &lez,
+                &dn.cfg,
+                root,
+                bootstrap,
+                lez_client::tx_now_slot(genesis_time),
+            )
+            .await?;
             println!("  attest instance 0x{} (DEVNET BEACON over anvil chain {}, local only): Init tx {} block {}", hex::encode(r.0), eth.chain_id, r.1.hash, r.1.block);
             (r.0, genesis_time)
         }
@@ -1985,8 +2043,14 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
             let bootstrap = lc_core::json::bootstrap_from_value(&m["bootstrap"])
                 .map_err(|e| anyhow!("{e:?}"))?;
             let cfg = program_tests::sepolia_cfg();
-            let slot = (now() - cfg.genesis_time) / 12;
-            let r = attest_init(&lez, &cfg, root, bootstrap, slot).await?;
+            let r = attest_init(
+                &lez,
+                &cfg,
+                root,
+                bootstrap,
+                lez_client::tx_now_slot(cfg.genesis_time),
+            )
+            .await?;
             println!(
                 "  attest instance 0x{} (Sepolia, checkpoint 0x{}): Init tx {} block {}",
                 hex::encode(r.0),
@@ -2306,13 +2370,27 @@ async fn setup_local(home: &Path) -> Result<()> {
 /// Sepolia LEZ side (coordinator order): fresh sequencer, attest Init on a real finalized checkpoint,
 /// RFP-021 relayer, bridge deploy, LEZ InitConfig + registration; then `cfg` for the vault that L1's
 /// Deploy.s.sol will create at CREATE(deployer, N+2) (USDT mock at N, verifier at N+1).
-async fn setup_sepolia(home: &Path, signer2: Option<String>) -> Result<()> {
+async fn setup_sepolia(home: &Path, signer2: Option<String>, force: bool) -> Result<()> {
     let rpc = std::env::var("SEPOLIA_RPC")
         .unwrap_or_else(|_| "https://sepolia.gateway.tenderly.co".into());
     let beacon = std::env::var("SEPOLIA_BEACON")
         .unwrap_or_else(|_| "https://lodestar-sepolia.chainsafe.io".into());
     let eth = Eth::new(&rpc).await?;
     ensure!(eth.chain_id == 11_155_111, "not Sepolia");
+    // a remote-LEZ home holds the only keys of funded accounts (freezer, holder wallets): wiping it
+    // strands their balances on the network
+    if lez_url(home).is_ok_and(|u| !u.is_empty() && !lez_client::is_local_url(&u)) {
+        let keys = format!(
+            "operator wallet with the freezer and deploy accounts {0}/wallet, holder wallets {0}/wallets, holder mnemonics {0}/mnemonics",
+            home.display()
+        );
+        ensure!(
+            force,
+            "{} holds a remote-LEZ deployment; its keys: {keys}. Move it away (or recover the balances) and rerun, or pass --force to delete it",
+            home.display()
+        );
+        println!("  --force: deleting a remote-LEZ home; balances left on its accounts are lost ({keys})");
+    }
     kill_pid(home, "relayer");
     let _ = std::fs::remove_dir_all(home);
     std::fs::create_dir_all(home)?;
@@ -2782,7 +2860,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             if lag <= MAX_ATTEST_LAG {
                 break;
             }
-            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+            relayer_progressing(&c, home, t).await?;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
         kill_pid(home, "relayer");
@@ -2846,7 +2924,7 @@ async fn e2e_run(home: &Path, local: bool, groth16_host: Option<&str>) -> Result
             if ok {
                 break;
             }
-            ensure!(alive(home, "relayer"), "relayer exited; see relayer.log");
+            relayer_progressing(&c, home, t).await?;
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
         kill_pid(home, "relayer");
@@ -3173,7 +3251,7 @@ b22 gen-signer [--key-file <f>]       new root-signer key on THIS machine; print
 b22 accept-root <sig-file>... ; b22 revoke-root <tok> <d> <root>
 b22 recover <holder> [--mnemonic-file <f>] ; b22 freeze eth|lez mint|burn|both on|off
 b22 freezer cancel <tok> ; b22 freezer watch [--loop]
-b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr>
+b22 addr <ENV_VAR> [--lez] ; b22 setup --local | --sepolia --signer-2 <addr> [--force]
 Run home: B22_HOME (default target/b22-<network>). Keys come from the environment only; see the
 doc comment of crates/bridge-cli/src/main.rs.
 ";
@@ -3209,7 +3287,12 @@ async fn main() -> Result<()> {
         return setup_local(&home).await;
     }
     if cmd == "setup" {
-        return setup_sepolia(&home, flag(&args, "--signer-2")).await;
+        return setup_sepolia(
+            &home,
+            flag(&args, "--signer-2"),
+            args.iter().any(|a| a == "--force"),
+        )
+        .await;
     }
     if cmd == "fund-sepolia" {
         // after the vault exists: deployer (SEPOLIA_KEY, env only) funds the user and relayer keys
@@ -3536,6 +3619,23 @@ mod tests {
         );
         child.kill().unwrap();
         let _ = (child.wait(), zombie.wait());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A process that ignores SIGTERM (a relayer inside a long submit) is gone when kill_pid returns.
+    #[test]
+    fn kill_pid_returns_after_the_process_exited() {
+        let home = std::env::temp_dir().join(format!("b22-kill-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' TERM; exec sleep 60"])
+            .spawn()
+            .unwrap();
+        std::fs::write(home.join("k.pid"), child.id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        kill_pid(&home, "k");
+        assert!(!alive(&home, "k"), "still running after kill_pid");
+        let _ = child.wait();
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

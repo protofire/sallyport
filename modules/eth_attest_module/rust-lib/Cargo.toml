@@ -24,7 +24,7 @@ serde_json = "1"
 hex = "0.4"
 logos-rust-sdk = { path = "../logos-rust-sdk-src", optional = true }
 # read_instance / submit_update: the relayer's LEZ client (crates/lez-client, shared). `submit` signs on
-# lee_core alone; its `wallet` feature (LEZ wallet: rocksdb/rapidsnark/circuit natives) stays off.
+# lee (public-tx types and signing, no prover); its `wallet` feature (LEZ wallet: rocksdb/rapidsnark/circuit natives) stays off.
 lez-client = { path = "crates/lez-client", default-features = false, features = ["submit"], optional = true }
 
 [dev-dependencies]

@@ -22,8 +22,8 @@ is named in each row. The dependency row at the end (LP-0012 events) is not an R
 Standing caveats for every row:
 - All on-chain execution evidence is **RISC0 dev mode** (the sequencer executes guests; no proofs are generated or
   verified on chain). Real proving is measured separately (docs/BENCHMARKS.md).
-- The sequencer is a **local standalone LEZ** (v0.4.0-rc1 `1806e87` for the runs up to 2026-11-10; `6aaabe5` with upstream fix `f55d961` for the 2026-11-25 RFP-022 run). The public LEZ testnet runs v0.3.x, so nothing is
-  deployed there (S1).
+- The sequencer is a **local standalone LEZ** (v0.4.0-rc1 `1806e87` for the runs up to 2026-11-10; `6aaabe5` with upstream fix `f55d961` for the 2026-11-25 RFP-022 run). The exception is one RFP-022 end-to-end run on the public Logos testnet (LEZ v0.4.1, 2026-12-18,
+  real proofs for private LEZ transactions; evidence/rfp022-testnet-2026-12-18.md; S1).
 - Live evidence = the final run on live Sepolia, evidence/rfp021-final-run.md "Final run" (development commit `c380d4b`, 2026-11-10, Docker-built guests); the 2026-11-05 run (`82bb54d`, unattended 19.5 h, live 1405→1406
   rotation) and the release-candidate run (`cf7f084`) are kept there as superseded. ImageIDs: attest `dbdf349c…fd80`, erc20_receiver `f132dd78…7a25`, eth_receiver `309ad796…4f08`, erc20_inline_receiver `1b62b2f9…8655` (Docker-built, reproducible; full values in the README table and evidence/rfp021-final-run.md).
 
@@ -100,7 +100,7 @@ Official Ethereum vectors (consensus-specs v1.7.0-beta.4 light client + ssz_stat
 
 | # | Status | Evidence | Remaining |
 |---|---|---|---|
-| S1 | Not yet | Local standalone sequencer only (RUN). | Public LEZ testnet runs v0.3.x; v0.4 actor-model programs cannot be deployed there (RUN "Not covered, and the public testnet"). |
+| S1 | Partial | RFP-021 runs: local standalone sequencer (RUN). Public Logos testnet (LEZ v0.4.1), 2026-12-18: attest program and bridge deployed, attest instance advanced by the relayer during one RFP-022 end-to-end run with real proofs (evidence/rfp022-testnet-2026-12-18.md). | Test deployment only, relayer run only while that run needed headers; no maintained testnet instance. |
 | S2 | Partial | `crates/program-tests` (executor, private, guest vectors), `crates/program-e2e` against a local sequencer and live Sepolia (RUN "Reproduce (condensed)"). | Live flow not in CI (S2/R12). |
 | S3 | Done | docs/CONSUMER-GUIDE.md (integration, ancestry, private pattern, error codes, migration); docs/MODULE.md (module API and build); `idl/`. | - |
 | S4 | Done | docs/CONSUMER-GUIDE.md "Recommended Consumer Pattern" (six rules). | - |
@@ -195,7 +195,7 @@ Status: **Done** = shown by the prototype as the RFP states it; **Partial** = sh
 | P5 latency | Partial | per-step table of the final Sepolia run (`evidence/rfp022-sepolia.md` "Final Sepolia run", Latency: Ethereum finality + attest relay 1,065.8 s, whole run 2,477 s; LEZ steps are dev mode, so they are not proof times) | B4 |
 | P6 off-chain resources | Milestone | — | B4 |
 | P7 state growth at 1M / 10M ops | Milestone | one leaf PDA + one nullifier PDA per operation (design) | B4 |
-| Sup1 public testnets | Partial | Sepolia yes; public LEZ v0.4 testnet does not exist yet | B4 (conditional) |
+| Sup1 public testnets | Partial | Sepolia yes; public Logos testnet (LEZ v0.4.1): one end-to-end run, 2026-12-18 (evidence/rfp022-testnet-2026-12-18.md) | B4 (conditional) |
 | Sup2, Sup3 Linux + macOS, release action | Milestone | aarch64-linux lgx only | B3 |
 | Sup4 decision log | Partial | `docs/DECISIONS.md` (RFP-022 bridge, B22-1..10) | B4 |
 | Sec1 third-party audit | Milestone | — | audit line, B5 |
@@ -329,7 +329,7 @@ Plain statements of what the prototypes do not do, or do only with a stated trus
 
 ### C.4 Known gaps, RFP-021 (scoped into milestones)
 
-- All on-chain evidence is dev mode on a local sequencer. Testnet 0.4 deployment is blocked: the public LEZ testnet runs v0.3.x.
+- RFP-021 on-chain evidence is dev mode on a local sequencer. On the public Logos testnet (LEZ v0.4.1) the attest program ran only inside the 2026-12-18 RFP-022 run (three relayer `Update`s, evidence/rfp022-testnet-2026-12-18.md); no long unattended relayer run there yet.
 - Two operators without coordination occasionally send the same update (9 of 183 jobs over ~19.5 hours); the duplicate reverts (1106) and costs only gas, but the losing relayer logs it as included. The revert check in the client is being fixed now; an M1 criterion forces two-operator contention and requires every duplicate to revert 1106 and be logged as reverted, and the operator guide to state the deferral window or leader rule for more than two operators.
 - `eth_getProof` does not go through `verified_proxy_module`, which does not expose it (see "Verified proxy"); headers and receipts do.
 - Proving numbers come from one CPU machine and one GPU box; the final-code rows are one run per CPU row and a median of 3 on the GPU, and GPU peak memory was recorded only for the private claim. The CUDA build of the Groth16 wrap fails, so the release proof is wrapped on CPU. The minimum spec is extrapolated. Relayer CPU/RAM (P6) and storage growth projections (P7) are not measured. No fee in tokens: no fee-charging v0.4 network exists.
@@ -352,10 +352,10 @@ Plain statements of what the prototypes do not do, or do only with a stated trus
 - Padding and fee-refund tests are not written (B2).
 - `seen[C]` is global, so a deposit can be griefed by a front-runner reusing its commitment under another (token, denomination); no loss (B1).
 - Losing a root-signer key locks the remaining escrow; no rotation or escape in the prototype (B4, see Disclosures).
-- LEZ-side evidence is dev mode except the one real `Burn` proof; the sequencer is trusted for execution validity in the prototype (B2).
+- LEZ-side evidence is dev mode except the one real `Burn` proof and the 2026-12-18 public-testnet run (real proofs for private LEZ transactions); in the local runs the sequencer is trusted for execution validity (B2).
 - The Sepolia setup step deletes the run directory before stopping a previous local sequencer, so a stale sequencer must be stopped by hand (seen in the final run; not yet fixed in code).
 - LEZ protocol fee is 0 by rule; a configurable mint/burn fee that does not strand a deposit is B1.
-- Not deployed on a public LEZ testnet (v0.3.x only; B4). Not audited.
+- Public LEZ testnet: one end-to-end run on the public Logos testnet (LEZ v0.4.1), 2026-12-18, with the interim custodial release path and both signers and the prover on one machine (evidence/rfp022-testnet-2026-12-18.md); not a maintained deployment (B4). Not audited.
 
 ### C.6 RFP-021 prototype detail (full text of the source summary bullets)
 

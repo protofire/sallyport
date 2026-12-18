@@ -1,7 +1,7 @@
 //! LEZ v0.4 client for the RFP-021 attest program: reads an instance and submits
 //! atomic Update (K <= ONE_TX_MAX_NON_SIGNERS) or UpdateBegin + UpdateVerify. Used by `relayer` (feature `lez`) and `eth_attest_module`.
 //! `read_instance` needs only JSON-RPC. `LezClient` (feature `submit`) builds, signs and sends
-//! public transactions on `lee_core` alone; feature `wallet` adds `LezClient::new` (key from the LEZ wallet).
+//! public transactions on `lee` (LEZ public-tx types and signing, no prover); feature `wallet` adds `LezClient::new` (key from the LEZ wallet).
 use anyhow::{anyhow, bail, Context, Result};
 use attest_program::instance_seed;
 pub use attest_program::{InstanceId, InstanceState};
@@ -118,6 +118,24 @@ pub fn read_instance(
     borsh::from_slice(&bytes).context("instance state")
 }
 
+/// Error marker: `LezClient::submit_update_json` failed before any transaction was sent (RPC
+/// error, pre-check rejected, accumulator full), so nothing was paid.
+#[derive(Debug)]
+pub struct NotSent(pub anyhow::Error);
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#} (nothing sent)", self.0)
+    }
+}
+impl std::error::Error for NotSent {}
+
+/// A sequencer on this machine (loopback URL), as opposed to a remote network such as the public testnet.
+pub fn is_local_url(url: &str) -> bool {
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|h| url.contains(&format!("//{h}")))
+}
+
 /// Base58 account id, with or without the wallet's `Public/` prefix.
 pub fn account_id(s: &str) -> Result<AccountId> {
     s.trim_start_matches("Public/")
@@ -138,6 +156,7 @@ mod submit {
     use lee::{Authority, FeeDeclaration, PublicAccountEvidence, PublicTransaction};
     use lee_core::account::Nonce;
     use lee_core::signing_key::KeyType;
+    use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::path::Path;
     use std::time::Duration;
@@ -310,13 +329,15 @@ mod submit {
             actors: Vec<Actor>,
             new_pdas: &[[u8; 32]],
             msg: &Msg,
+            sent: &Cell<bool>,
         ) -> Result<(String, u64)> {
-            let hash = self.submit(gas, to, actors, new_pdas, msg)?;
+            let hash = self.submit(gas, to, actors, new_pdas, msg, sent)?;
             let block = self.included(&hash)?;
             Ok((hash, block))
         }
 
-        /// Signs and sends a fee-paying public tx; returns its hash without waiting.
+        /// Signs and sends a fee-paying public tx; returns its hash without waiting. Sets `sent` before
+        /// `sendTransaction` (an error there may still have reached the sequencer).
         fn submit(
             &self,
             gas: u64,
@@ -324,6 +345,7 @@ mod submit {
             mut actors: Vec<Actor>,
             new_pdas: &[[u8; 32]],
             msg: &Msg,
+            sent: &Cell<bool>,
         ) -> Result<String> {
             actors.push(to);
             let nonce = account_view(&self.url, Actor::native_balance(self.payer))?
@@ -344,6 +366,7 @@ mod submit {
             );
             let zone = zone_id(&self.url)?;
             let tx = public_tx(&self.key, &zone, gas, max_fee, nonce, to, actors, ev, msg)?;
+            sent.set(true);
             let hash = rpc(
                 &self.url,
                 "sendTransaction",
@@ -352,15 +375,8 @@ mod submit {
             Ok(hash.as_str().unwrap_or_default().to_string())
         }
 
-        /// A sequencer on this machine, as opposed to the public testnet.
-        fn is_local(&self) -> bool {
-            ["127.0.0.1", "localhost", "[::1]"]
-                .iter()
-                .any(|h| self.url.contains(&format!("//{h}")))
-        }
-
         fn poll_max(&self) -> u32 {
-            if self.is_local() {
+            if is_local_url(&self.url) {
                 POLL_MAX_LOCAL
             } else {
                 POLL_MAX_REMOTE
@@ -417,8 +433,20 @@ mod submit {
         /// Returns one hash (inclusion + expected header confirmed, possibly by a competing
         /// submitter), or `"<begin hash>+<verify hash>"`. A one-tx `Update` that is included but whose
         /// state is unconfirmed while the update is still applicable (most likely out of gas at
-        /// `update_gas_limit`) is resent once at `MAX_GAS_EXEC`; otherwise no retry.
+        /// `update_gas_limit`) is resent once at `MAX_GAS_EXEC`; otherwise no retry. An error raised
+        /// before any tx was sent is a [`NotSent`](crate::NotSent).
         pub fn submit_update_json(&self, raw: &serde_json::Value) -> Result<String> {
+            let sent = Cell::new(false);
+            self.submit_update(raw, &sent).map_err(|e| {
+                if sent.get() {
+                    e
+                } else {
+                    crate::NotSent(e).into()
+                }
+            })
+        }
+
+        fn submit_update(&self, raw: &serde_json::Value, sent: &Cell<bool>) -> Result<String> {
             let u =
                 lc_core::json::update_from_value(raw).map_err(|e| anyhow!("update JSON: {e:?}"))?;
             let st = self.instance()?;
@@ -484,7 +512,7 @@ mod submit {
                 let send_checked = |gas: u64,
                                     actors: Vec<Actor>|
                  -> Result<(String, Option<u64>)> {
-                    let hash = self.submit(gas, inst, actors, &seeds, &update())?;
+                    let hash = self.submit(gas, inst, actors, &seeds, &update(), sent)?;
                     match self.included(&hash) {
                         Ok(block) => Ok((hash, Some(block))),
                         Err(e) if confirmed()? => {
@@ -541,6 +569,7 @@ mod submit {
                 vec![job],
                 &[job_seed(&id, job_id)],
                 &begin,
+                sent,
             )?;
             let rev = !self.job_open(job_id)?;
             tracing::info!(tx = %bh, block = bb, reverted = rev, job_id, "UpdateBegin");
@@ -556,7 +585,7 @@ mod submit {
                 witness: wit,
             };
             actors.push(inst);
-            let (vh, vb) = self.send(MAX_GAS_EXEC, job, actors, &seeds, &verify)?;
+            let (vh, vb) = self.send(MAX_GAS_EXEC, job, actors, &seeds, &verify, sent)?;
             let rev = self.job_open(job_id)?;
             tracing::info!(tx = %vh, block = vb, reverted = rev, job_id, "UpdateVerify");
             if rev {
@@ -687,6 +716,25 @@ mod submit {
                 let other = tx.message_with_keys(&[0; 32], &[next]);
                 assert!(lee::signature::authenticate(&key, &other, auth, &entry.next).is_err());
             }
+        }
+
+        /// An RPC error before any tx was sent (here: no sequencer) is marked [`NotSent`]: nothing paid.
+        #[test]
+        fn error_before_sending_is_not_sent() {
+            let c = LezClient {
+                url: "http://127.0.0.1:1".into(),
+                key: PublicAccountSecret::new([7u8; 32]),
+                payer: AccountId::new([8; 32]),
+                attest: AccountId::new([9; 32]),
+                instance_id: [3; 32],
+                max_fee_cap: DEFAULT_MAX_FEE_CAP,
+            };
+            let raw: Value = serde_json::from_str(include_str!(
+                "../../../fixtures/sepolia/finality_update.json"
+            ))
+            .unwrap();
+            let e = c.submit_update_json(&raw).unwrap_err();
+            assert!(e.is::<crate::NotSent>(), "{e:#}");
         }
 
         #[cfg(unix)]

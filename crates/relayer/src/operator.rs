@@ -36,6 +36,17 @@ pub trait Chain {
     }
 }
 
+/// Error marker: `submit_update` failed before any transaction was sent (RPC error, pre-check
+/// rejected, accumulator full), so nothing was paid and the job may be retried after backoff.
+#[derive(Debug)]
+pub struct NotSent(pub anyhow::Error);
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#} (nothing sent)", self.0)
+    }
+}
+impl std::error::Error for NotSent {}
+
 /// Beacon-side view: where finality is and how to build material for a job.
 pub trait Source {
     fn finalized_slot(&self) -> Result<u64>;
@@ -197,6 +208,8 @@ impl<C: Chain, S: Source> Operator<C, S> {
         let sent = Instant::now();
         let tx = match self.chain.submit_update(material) {
             Ok(tx) => tx,
+            // nothing paid: keep the job pending, retried after backoff
+            Err(e) if e.is::<NotSent>() => return Err(e),
             Err(e) => {
                 // An error after sending may have paid for an Update and its MAX_GAS_EXEC retry: record
                 // the job so it is not resent on every backoff tick or after a restart (grace period).
@@ -283,6 +296,8 @@ pub struct MockChain {
     pub who: String,
     /// When set, `submit_update` fails after logging the attempt (an included-but-reverted update).
     pub fail: Arc<AtomicBool>,
+    /// When set, `submit_update` fails with [`NotSent`] after logging the attempt (e.g. RPC down).
+    pub not_sent: Arc<AtomicBool>,
 }
 impl MockChain {
     pub fn new(period: u64, slot: u64) -> Self {
@@ -317,6 +332,13 @@ impl Chain for MockChain {
                 .unwrap()
                 .push(format!("{} failed", self.who));
             anyhow::bail!("update included but expected state unconfirmed");
+        }
+        if self.not_sent.load(Ordering::SeqCst) {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{} not sent", self.who));
+            return Err(NotSent(anyhow::anyhow!("getFeeState: connection refused")).into());
         }
         let mut s = self.inner.lock().unwrap();
         if !m.updates.is_empty() && !s.next_known {
@@ -446,6 +468,27 @@ mod tests {
         b.tick(later).unwrap();
         b.tick(b.next_due().unwrap()).unwrap();
         assert_eq!(chain.log.lock().unwrap().len(), 2);
+    }
+
+    /// An error raised before anything was sent paid nothing: the job stays pending and is retried on
+    /// the next tick, not parked for the grace period.
+    #[test]
+    fn unsent_failure_is_retried_without_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = MockChain::new(5, 0);
+        chain.not_sent.store(true, Ordering::SeqCst);
+        let mut a = op(
+            chain.as_operator("a"),
+            6 * SPP,
+            "k",
+            dir.path().join("s.json"),
+        );
+        a.tick(0).unwrap();
+        let due = a.next_due().unwrap();
+        assert!(a.tick(due).is_err());
+        chain.not_sent.store(false, Ordering::SeqCst);
+        a.tick(due + 1000).unwrap();
+        assert_eq!(*chain.log.lock().unwrap(), ["a not sent", "a"]);
     }
 
     #[test]

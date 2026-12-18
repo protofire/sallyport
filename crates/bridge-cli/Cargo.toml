@@ -18,6 +18,8 @@ inclusion = { path = "../inclusion", features = ["host"] }
 program-methods = { path = "../program-methods" }
 program-tests = { path = "../program-tests" }
 relayer = { path = "../relayer" }
+# is_local_url, tx_now_slot only (no wallet/submit stack)
+lez-client = { path = "../lez-client", default-features = false }
 lee = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
 common = { git = "https://github.com/logos-blockchain/logos-execution-zone", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }
