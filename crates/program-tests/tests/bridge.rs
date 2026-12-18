@@ -790,6 +790,56 @@ fn credit_cannot_squat_next_leaf_pda() {
     assert_eq!(fx.c.state_of(leaf), burn_b(9).to_vec());
 }
 
+/// Bloat of the next leaf PDA does not deny burns: an attacker grows its squatted `Holdings` one
+/// key per `Credit`, and each `Credit` decodes and re-encodes the whole map (~2.7k cycles/key)
+/// while the honest `Burn` only decodes it in `fresh` (~2.3k cycles/key). Measured (dev mode,
+/// public part = the metered gas): n=0 Credit 10.7k / Burn 126k; n=3720 Credit 10.00M / Burn
+/// 8.68M; Burn reaches 10M only near n=4330. So the attacker's Credit passes `MAX_GAS_EXEC`
+/// first (n ~3717) and the honest Burn keeps >1.3M margin at the largest reachable n.
+#[test]
+fn squat_bloat_gas_margin() {
+    let mut fx = setup();
+    fx.c.budget = u64::MAX; // measure past the cap
+    let (mut a, mut b) = (Holder::new(0x65), Holder::new(0x66));
+    fx.claim(&mut a, 0).unwrap();
+    fx.claim(&mut b, 1).unwrap();
+    let idx = host::next_index(&fx.token_state(), D);
+    let seed = bc::leaf_seed(&fx.cfg, &TOK, D, idx);
+    let leaf = Actor::new(bc::leaf_pda(&fx.bridge, &fx.cfg, &TOK, D, idx), fx.bridge);
+    // n distinct keys, as n Credits from n (cfg', tok_i) balances would leave
+    let n = 3_720u32;
+    let bloat: Holdings = (0..n)
+        .map(|i| {
+            (
+                ([0xC0; 32], i.to_le_bytes().repeat(5).try_into().unwrap()),
+                1,
+            )
+        })
+        .collect();
+    let snap = fx.c.state.clone();
+    fx.c.force_actor(leaf, borsh::to_vec(&bloat).unwrap());
+    let mut attack = host::transfer(fx.cfg, TOK, 0, leaf.account_id);
+    attack.public_actors = vec![leaf];
+    attack.evidence = vec![(fx.bridge, seed)];
+    let tx = fx.prove_call(&a, &attack, vec![]).unwrap();
+    let atk = fx.c.settle_private(&tx).unwrap().public_cycles;
+    fx.c.state = snap;
+    fx.c.force_actor(leaf, borsh::to_vec(&bloat).unwrap());
+    let call = fx.burn_call(idx, burn_b(9));
+    let tx = fx.prove_call(&b, &call, vec![]).unwrap();
+    let hon = fx.c.settle_private(&tx).unwrap().public_cycles;
+    assert_eq!(fx.c.state_of(leaf), burn_b(9).to_vec());
+    eprintln!("BLOAT n={n}: attacker Credit {atk}, honest Burn {hon}");
+    assert!(
+        atk > MAX_GAS_EXEC,
+        "attacker can still grow the leaf PDA at n={n}"
+    );
+    assert!(
+        hon + 1_000_000 <= MAX_GAS_EXEC,
+        "honest Burn margin under 1M at n={n}"
+    );
+}
+
 /// A deposit's nullifier PDA, squatted by a `Credit` before the depositor claims, still takes the
 /// honest claim (`Spend`): the depositor is credited and N holds the spent marker.
 #[test]
