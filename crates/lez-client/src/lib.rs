@@ -738,11 +738,20 @@ mod gas_tests {
     #[test]
     fn tx_now_slot_window_covers_a_three_minute_block_gap() {
         let g = 1_655_733_600;
-        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
         let start = (g + 12 * tx_now_slot(g)) * 1000;
         let tol = attest_program::NOW_TOLERANCE_MS;
-        assert!(start - tol <= now_ms - 2_000, "a block right after sending is outside the window");
-        assert!(start + tol >= now_ms + 200_000, "a block 200 s later is outside the window");
+        assert!(
+            start - tol <= now_ms - 2_000,
+            "a block right after sending is outside the window"
+        );
+        assert!(
+            start + tol >= now_ms + 200_000,
+            "a block 200 s later is outside the window"
+        );
     }
 
     /// LEZ v0.4.1 admits a tx into a block only if the block's used exec gas plus its declared

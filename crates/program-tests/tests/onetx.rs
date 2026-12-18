@@ -518,7 +518,9 @@ fn testnet_period1442_update_fails_only_on_the_now_window() {
         c.timestamp_ms = block_ms;
         assert_eq!(
             c.send(c.instance(id), vec![], &msg),
-            Err(Fail::Other("Execution outside of the validity window".into()))
+            Err(Fail::Other(
+                "Execution outside of the validity window".into()
+            ))
         );
     }
     c.timestamp_ms = st.cfg.slot_start_ms(*now_slot) + NOW_TOLERANCE_MS - 1;
