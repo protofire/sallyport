@@ -1276,6 +1276,7 @@ dependencies = [
  "lc-core",
  "lee",
  "lee_core",
+ "lez-client",
  "program-methods",
  "program-tests",
  "program_loader_core",

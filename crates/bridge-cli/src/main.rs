@@ -346,7 +346,7 @@ impl Ctx {
 
     /// A LEZ this run did not spawn (the public testnet): real proofs, no dev mode.
     fn lez_remote(&self) -> bool {
-        !self.lez_url.starts_with("http://127.0.0.1")
+        !lez_client::is_local_url(&self.lez_url)
     }
 
     fn lez_step(&self) -> &'static str {
@@ -655,7 +655,7 @@ impl Ctx {
             update: u,
             non_signers: hints,
             witness: wit,
-            now_slot: now,
+            now_slot: lez_client::tx_now_slot(self.st.devnet_genesis_time),
         };
         let r = self
             .lez
@@ -1995,7 +1995,14 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
             let dn = beacon::Devnet::new(eth.chain_id, genesis_time, &DEVNET_KEY);
             let ebh = b32(&unhex(&eth.block("latest").await?["hash"])?)?;
             let (root, bootstrap) = dn.bootstrap(100, ebh);
-            let r = attest_init(&lez, &dn.cfg, root, bootstrap, dn.now_slot()).await?;
+            let r = attest_init(
+                &lez,
+                &dn.cfg,
+                root,
+                bootstrap,
+                lez_client::tx_now_slot(genesis_time),
+            )
+            .await?;
             println!("  attest instance 0x{} (DEVNET BEACON over anvil chain {}, local only): Init tx {} block {}", hex::encode(r.0), eth.chain_id, r.1.hash, r.1.block);
             (r.0, genesis_time)
         }
@@ -2007,8 +2014,14 @@ async fn setup_lez(home: &Path, at: LezAt, init_with: InitWith<'_>) -> Result<Le
             let bootstrap = lc_core::json::bootstrap_from_value(&m["bootstrap"])
                 .map_err(|e| anyhow!("{e:?}"))?;
             let cfg = program_tests::sepolia_cfg();
-            let slot = (now() - cfg.genesis_time) / 12;
-            let r = attest_init(&lez, &cfg, root, bootstrap, slot).await?;
+            let r = attest_init(
+                &lez,
+                &cfg,
+                root,
+                bootstrap,
+                lez_client::tx_now_slot(cfg.genesis_time),
+            )
+            .await?;
             println!(
                 "  attest instance 0x{} (Sepolia, checkpoint 0x{}): Init tx {} block {}",
                 hex::encode(r.0),

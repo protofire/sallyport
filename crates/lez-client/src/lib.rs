@@ -129,6 +129,13 @@ impl std::fmt::Display for NotSent {
 }
 impl std::error::Error for NotSent {}
 
+/// A sequencer on this machine (loopback URL), as opposed to a remote network such as the public testnet.
+pub fn is_local_url(url: &str) -> bool {
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|h| url.contains(&format!("//{h}")))
+}
+
 /// Base58 account id, with or without the wallet's `Public/` prefix.
 pub fn account_id(s: &str) -> Result<AccountId> {
     s.trim_start_matches("Public/")
@@ -368,15 +375,8 @@ mod submit {
             Ok(hash.as_str().unwrap_or_default().to_string())
         }
 
-        /// A sequencer on this machine, as opposed to the public testnet.
-        fn is_local(&self) -> bool {
-            ["127.0.0.1", "localhost", "[::1]"]
-                .iter()
-                .any(|h| self.url.contains(&format!("//{h}")))
-        }
-
         fn poll_max(&self) -> u32 {
-            if self.is_local() {
+            if is_local_url(&self.url) {
                 POLL_MAX_LOCAL
             } else {
                 POLL_MAX_REMOTE
