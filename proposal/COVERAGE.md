@@ -15,7 +15,7 @@ Status key: **Done** = implemented and evidenced in this repo (test, live transc
 **Partial** = some of it exists, the gap is named; **Not yet** = nothing in the repo; **Milestone** = by definition a
 later milestone (audit, catalog release).
 
-**Counts (64 rows): 28 Done, 28 Partial, 5 Not yet, 3 Milestone.** Counted from the Status column of the tables below
+**Counts (64 rows): 28 Done, 29 Partial, 4 Not yet, 3 Milestone.** Counted from the Status column of the tables below
 (live evidence: final run at development commit `c380d4b`, with the 2026-11-05 `82bb54d` run where labelled). F5, U3, R9, later F6, then F12, and P5 (its breakdown comes only from the superseded release-candidate run) moved from Done to Partial after external review; the gap
 is named in each row. The dependency row at the end (LP-0012 events) is not an RFP requirement row and is not counted. Decision IDs (`D-…`) refer to entries in docs/DECISIONS.md.
 
@@ -100,7 +100,7 @@ Official Ethereum vectors (consensus-specs v1.7.0-beta.4 light client + ssz_stat
 
 | # | Status | Evidence | Remaining |
 |---|---|---|---|
-| S1 | Partial | RFP-021 runs: local standalone sequencer (RUN). Public Logos testnet (LEZ v0.4.1), 2026-12-18: attest program and bridge deployed, attest instance advanced by the relayer during one RFP-022 end-to-end run with real proofs (evidence/rfp022-testnet-2026-12-18.md). | Test deployment only, relayer run only while that run needed headers; no maintained testnet instance. |
+| S1 | Partial | RFP-021 runs: local standalone sequencer (RUN). Public Logos testnet (LEZ v0.4.1), 2026-12-18: attest program and bridge deployed, attest instance advanced by the relayer during one RFP-022 end-to-end run whose private transactions carried real proofs (evidence/rfp022-testnet-2026-12-18.md). | Test deployment only, relayer run only while that run needed headers; no maintained testnet instance. |
 | S2 | Partial | `crates/program-tests` (executor, private, guest vectors), `crates/program-e2e` against a local sequencer and live Sepolia (RUN "Reproduce (condensed)"). | Live flow not in CI (S2/R12). |
 | S3 | Done | docs/CONSUMER-GUIDE.md (integration, ancestry, private pattern, error codes, migration); docs/MODULE.md (module API and build); `idl/`. | - |
 | S4 | Done | docs/CONSUMER-GUIDE.md "Recommended Consumer Pattern" (six rules). | - |

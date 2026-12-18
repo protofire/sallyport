@@ -88,8 +88,11 @@ const REMOTE_FUND_HOLDER: u128 = 300_000_000;
 const REMOTE_SHIELD_FEE: u128 = 100_000_000;
 const REMOTE_FUND_FREEZER: u128 = 200_000_000;
 const REMOTE_FUND_RELAYER: u128 = 500_000_000;
-/// One relayer `Update` on the testnet (53-56M, above): a relayer payer below it cannot advance the instance.
-const UPDATE_FEE: u128 = 56_000_000;
+/// Least balance the sequencer admits a relayer `Update` from: it reserves `gas_limit` x base fee
+/// (8 on the testnet) plus data; 10 per gas at the largest one-tx limit covers both.
+fn update_fee() -> u128 {
+    lez_client::update_gas_limit(lez_client::ONE_TX_MAX_NON_SIGNERS) as u128 * 10
+}
 /// Longest the e2e waits on the relayer in one phase.
 const RELAYER_PHASE_MAX: Duration = Duration::from_secs(90 * 60);
 const D_USDT: u128 = 100_000_000;
@@ -1683,8 +1686,9 @@ async fn relayer_progressing(c: &Ctx, home: &Path, since: Instant) -> Result<()>
         let p = relayer_payer(home)?;
         let b = c.lez.balance(p).await?;
         ensure!(
-            b >= UPDATE_FEE,
-            "relayer payer {p} holds {b} LEZ, less than one Update fee ({UPDATE_FEE}); top it up and rerun"
+            b >= update_fee(),
+            "relayer payer {p} holds {b} LEZ, less than one Update fee ({}); top it up and rerun",
+            update_fee()
         );
         Ok(())
     }
@@ -2173,10 +2177,29 @@ async fn attest_init(
     Ok((id, r))
 }
 
+/// A remote-LEZ home holds the only keys of funded accounts (freezer, holder wallets): wiping it
+/// strands their balances on the network. Refuses unless `force`.
+fn guard_remote_home(home: &Path, force: bool) -> Result<()> {
+    if lez_url(home).is_ok_and(|u| !u.is_empty() && !lez_client::is_local_url(&u)) {
+        let keys = format!(
+            "operator wallet with the freezer and deploy accounts {0}/wallet, holder wallets {0}/wallets, holder mnemonics {0}/mnemonics",
+            home.display()
+        );
+        ensure!(
+            force,
+            "{} holds a remote-LEZ deployment; its keys: {keys}. Move it away (or recover the balances) and rerun (setup --sepolia --force deletes it)",
+            home.display()
+        );
+        println!("  --force: deleting a remote-LEZ home; balances left on its accounts are lost ({keys})");
+    }
+    Ok(())
+}
+
 /// `--local` setup. `B22_REUSE_LEZ=1` keeps a previous run's sequencer, wallet and deploys
 /// (development speed-up; every run still gets fresh notes, a fresh anvil, vault and config).
 async fn setup_local(home: &Path) -> Result<()> {
     let t = Instant::now();
+    guard_remote_home(home, false)?;
     kill_pid(home, "anvil");
     let reuse =
         std::env::var("B22_REUSE_LEZ").is_ok_and(|v| v == "1") && home.join("lez.json").exists();
@@ -2377,20 +2400,7 @@ async fn setup_sepolia(home: &Path, signer2: Option<String>, force: bool) -> Res
         .unwrap_or_else(|_| "https://lodestar-sepolia.chainsafe.io".into());
     let eth = Eth::new(&rpc).await?;
     ensure!(eth.chain_id == 11_155_111, "not Sepolia");
-    // a remote-LEZ home holds the only keys of funded accounts (freezer, holder wallets): wiping it
-    // strands their balances on the network
-    if lez_url(home).is_ok_and(|u| !u.is_empty() && !lez_client::is_local_url(&u)) {
-        let keys = format!(
-            "operator wallet with the freezer and deploy accounts {0}/wallet, holder wallets {0}/wallets, holder mnemonics {0}/mnemonics",
-            home.display()
-        );
-        ensure!(
-            force,
-            "{} holds a remote-LEZ deployment; its keys: {keys}. Move it away (or recover the balances) and rerun, or pass --force to delete it",
-            home.display()
-        );
-        println!("  --force: deleting a remote-LEZ home; balances left on its accounts are lost ({keys})");
-    }
+    guard_remote_home(home, force)?;
     kill_pid(home, "relayer");
     let _ = std::fs::remove_dir_all(home);
     std::fs::create_dir_all(home)?;

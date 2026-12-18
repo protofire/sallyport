@@ -138,7 +138,7 @@ Prerequisites: Ubuntu 24.04 packages `build-essential curl pkg-config libssl-dev
 Local run (anvil, devnet beacon and a fresh LEZ sequencer on 127.0.0.1, mock seal; about 20 minutes):
 
 ```
-RISC0_DEV_MODE=1 B22_LEZ_VENDOR=<lez checkout> B22_HOME=<a directory for run state; setup clears its own subdirectories> ./target/release/b22 e2e --local
+RISC0_DEV_MODE=1 B22_LEZ_VENDOR=<lez checkout> B22_HOME=<a directory for run state; setup deletes and recreates it, and refuses a home of a remote-LEZ deployment> ./target/release/b22 e2e --local
 ```
 
 Sepolia run (Sepolia ETH on the user, freezer and relayer accounts; signer host 2 reachable over ssh):
