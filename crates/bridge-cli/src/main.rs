@@ -1607,10 +1607,32 @@ fn spawn(home: &Path, name: &str, cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
+/// SIGTERM, then up to 10 s for a clean exit, then SIGKILL; returns once the process is gone. A
+/// relayer inside a submit can run for many minutes and would later write `relayer-state.json` into a
+/// restarted run or a re-setup's new home.
 fn kill_pid(home: &Path, name: &str) {
-    if let Ok(p) = std::fs::read_to_string(home.join(format!("{name}.pid"))) {
-        let _ = Command::new("kill").arg(p.trim()).status();
+    let Ok(p) = std::fs::read_to_string(home.join(format!("{name}.pid"))) else {
+        return;
+    };
+    let gone = |polls: u32| {
+        (0..polls).any(|_| {
+            let dead = !alive(home, name);
+            if !dead {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            dead
+        })
+    };
+    let _ = Command::new("kill").arg(p.trim()).status();
+    if gone(100) {
+        return;
     }
+    eprintln!(
+        "  {name} (pid {}) did not exit on SIGTERM within 10 s; SIGKILL",
+        p.trim()
+    );
+    let _ = Command::new("kill").args(["-9", p.trim()]).status();
+    gone(50);
 }
 
 fn alive(home: &Path, name: &str) -> bool {
@@ -3536,6 +3558,23 @@ mod tests {
         );
         child.kill().unwrap();
         let _ = (child.wait(), zombie.wait());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A process that ignores SIGTERM (a relayer inside a long submit) is gone when kill_pid returns.
+    #[test]
+    fn kill_pid_returns_after_the_process_exited() {
+        let home = std::env::temp_dir().join(format!("b22-kill-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' TERM; exec sleep 60"])
+            .spawn()
+            .unwrap();
+        std::fs::write(home.join("k.pid"), child.id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        kill_pid(&home, "k");
+        assert!(!alive(&home, "k"), "still running after kill_pid");
+        let _ = child.wait();
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
