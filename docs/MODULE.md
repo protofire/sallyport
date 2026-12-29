@@ -39,6 +39,9 @@ Rust toolchain: `lee_core` (LEZ v0.4, via `lez-client`) needs rustc >= 1.98, so 
 `flake.nix` makes the builder's `rust-overlay` input follow a newer `rust-overlay` (the builder's pin,
 2026-08-26, has no 1.98.1). `rust-lib/Cargo.toml` `rust-version = "1.98"`.
 
+LEZ artifacts: `lee`'s build script needs `artifacts/` from the root of the LEZ repo, which Nix drops when it vendors
+git crates one by one. `flake.nix` (`lezArtifactsHook`) copies it back from the rev pinned in `rust-lib/Cargo.lock`.
+
 Build times on an M2 with Docker limited to 12 GB:
 - Cold, meaning the builder closure, Qt and logosctl from the caches: about 6 min.
 - First module compile: about 55 s.
