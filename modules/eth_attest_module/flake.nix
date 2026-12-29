@@ -56,10 +56,27 @@
           cp -r ${../../crates/attest-program} $out/rust-lib/crates/attest-program
         '';
 
+      # lee's build script embeds prebuilt circuits from artifacts/ at the root of the LEZ repo and looks for
+      # that directory above its own crate. Nix vendors each git crate alone, so the directory is lost: put it
+      # next to the vendored crates. The rev comes from Cargo.lock, so it follows every LEZ bump.
+      lezArtifactsHook = system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          lock = builtins.fromTOML (builtins.readFile ./rust-lib/Cargo.lock);
+          lee = nixpkgs.lib.findFirst (p: p.name == "lee") (throw "lee is not in rust-lib/Cargo.lock") lock.package;
+          source = builtins.match "git\\+([^?#]+)[^#]*#([0-9a-f]+)" lee.source;
+          lez = builtins.fetchGit { url = builtins.elemAt source 0; rev = builtins.elemAt source 1; allRefs = true; submodules = true; }; # same arguments as importCargoLock: one checkout
+        in
+        pkgs.makeSetupHook { name = "lez-artifacts-hook"; } (pkgs.writeText "lez-artifacts-hook.sh" ''
+          copyLezArtifacts() { cp -r ${lez}/artifacts "$NIX_BUILD_TOP/artifacts"; }
+          postUnpackHooks+=(copyLezArtifacts)
+        '');
+
       moduleFor = system: logos-module-builder.lib.mkLogosModule {
         src = srcFor system;
         configFile = ./metadata.json;
         flakeInputs = inputs;
+        rustExtraNativeBuildInputs = [ (lezArtifactsHook system) ];
       };
     in
     {
